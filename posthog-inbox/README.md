@@ -35,7 +35,7 @@ It needs `python3`, `git`, and the [GitHub CLI](https://cli.github.com) logged i
 
 ## Opening it
 
-The piece has no layout of its own. `mod.open:ph-inbox` opens the Tasks and Inbox lists as a dialog over most of the window, and closes it again; `keys.json` binds it to `cmd-shift-i` (merge it into `~/.config/herdr-app/keys.json`).
+`mod.open:ph-inbox` opens the Tasks and Inbox lists as a dialog over most of the window, and closes it again; `keys.json` binds it to `cmd-shift-i` (merge it into `~/.config/herdr-app/keys.json`).
 The `space-tree` layout already shows the Inbox header bar.
 
 To keep the lists in a layout's sidebar instead, add a block:

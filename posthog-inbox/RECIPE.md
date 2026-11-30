@@ -6,7 +6,7 @@ A report is read in a pane, started locally (a worktree, a space and an agent), 
 
 ## What you see
 
-- The piece has no layout of its own. `cmd-shift-i` (`mod.open:ph-inbox`, in its `keys.json`) opens the Tasks and Inbox lists as a dialog of 96% by 94% of the window, and again closes it, as `pr-timeline` does. Esc closes it too. A report or task opened from it shows behind the dialog.
+- `cmd-shift-i` (`mod.open:ph-inbox`, in its `keys.json`) opens the Tasks and Inbox lists as a dialog of 96% by 94% of the window, and again closes it, as `pr-timeline` does. Esc closes it too. A report or task opened from it shows behind the dialog.
 - A layout can also place a `ph-inbox` block in its sidebar: the same lists, or with `compact` only the Inbox header bar (as the `space-tree` layout does).
 - **Tasks**, a 31 px header in 11.5 px `dim` text with a `+` button (New task). With no tasks it says "Pick up a report below, or start a task with +."
   - A task is a 46 px row with 8 px corners. Line one is the agent's status mark and the title. Line two, 11.5 px `dim`, is `repo · branch` (or "cloud task") on the left and tokens on the right:
