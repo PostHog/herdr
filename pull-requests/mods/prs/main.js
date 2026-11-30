@@ -24,6 +24,8 @@ const SERVICES_EVERY_MS = 120000;
 const FAILURES_BEFORE_ERROR = 3;
 const STALE_AFTER_MS = 20000;
 const UNFOCUSED_SLOWDOWN = 3;
+const CLAUDE_REQUEST = "prs.claude.request";
+const CLAUDE_REQUEST_TTL_MS = 15000;
 const VIEW_STACK = "pr-center";
 const PAGE_NODE = "prs-page";
 const WORK_NODE = "work";
@@ -346,8 +348,10 @@ export default class Prs extends View {
     this.wasAttending = true;
     this.wasOnPage = pageShown();
     this.seenOpenRequest = requested?.at ?? null;
+    this.seenClaudeRequest = shared(CLAUDE_REQUEST)?.at ?? null;
     cx.timer.every(1500, (cx) => {
       if (this.leader) this.publishStatus();
+      if (this.leader) this.answerClaudeRequest();
       if (this.leader) this.refreshOnReturn(cx);
       if (this.leader) this.pollDue(cx);
       const refreshAll = shared("prs.refreshAll") ?? null;
@@ -382,6 +386,15 @@ export default class Prs extends View {
         if (this.leader) this.loadMine(cx);
       }
     });
+  }
+
+  // Another piece (pr-timeline) asks for Claude on a PR: show the tab already on it, or start one.
+  answerClaudeRequest() {
+    const request = shared(CLAUDE_REQUEST);
+    if (!request?.pr || request.at === this.seenClaudeRequest) return;
+    this.seenClaudeRequest = request.at;
+    if (Date.now() - request.at > CLAUDE_REQUEST_TTL_MS) return;
+    claudeOn(request.pr);
   }
 
   refreshOnReturn(cx) {
