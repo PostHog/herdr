@@ -15,6 +15,7 @@ mkdir -p ~/.config/posthog-inbox
 cp posthog-inbox/config.example.json ~/.config/posthog-inbox/config.json
 chmod 600 ~/.config/posthog-inbox/config.json
 $EDITOR ~/.config/posthog-inbox/config.json   # add a PostHog personal API key
+herdr-app do mod.open '{"name":"ph-inbox"}'
 ```
 
 `config.json` has:
@@ -32,10 +33,12 @@ python3 ~/.config/herdr-app/mods/ph-inbox/phmcp.py check
 
 It needs `python3`, `git`, and the [GitHub CLI](https://cli.github.com) logged in (`gh auth login`) for pull requests.
 
-## Adding it to a layout
+## Opening it
 
-The piece has no layout of its own. The `space-tree` layout already shows the Inbox header bar.
-For the full Tasks and Inbox lists, put a block in your layout's sidebar:
+The piece has no layout of its own. `mod.open:ph-inbox` opens the Tasks and Inbox lists as a dialog over most of the window, and closes it again; `keys.json` binds it to `cmd-shift-i` (merge it into `~/.config/herdr-app/keys.json`).
+The `space-tree` layout already shows the Inbox header bar.
+
+To keep the lists in a layout's sidebar instead, add a block:
 
 ```json
 { "id": "inbox", "type": "block", "content": { "mod": "ph-inbox" }, "size": { "weight": 3 }, "min": 120 }
@@ -49,7 +52,7 @@ For only the Inbox header (count, triage and refresh):
 
 ## Keys
 
-The mod binds no keys itself. These commands can be bound in `~/.config/herdr-app/keys.json`:
+Besides `cmd-shift-i` in `keys.json`, these commands can be bound in `~/.config/herdr-app/keys.json`:
 
 - `ph-inbox.new`: the New task dialog.
 - `ph-inbox.triage`: the triage round.

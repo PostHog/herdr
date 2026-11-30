@@ -6,7 +6,8 @@ A report is read in a pane, started locally (a worktree, a space and an agent), 
 
 ## What you see
 
-- The piece has no layout of its own. Add a `ph-inbox` block to a layout's sidebar: the full Tasks and Inbox lists, or with `compact` only the Inbox header bar (as the `space-tree` layout does).
+- The piece has no layout of its own. `cmd-shift-i` (`mod.open:ph-inbox`, in its `keys.json`) opens the Tasks and Inbox lists as a dialog of 96% by 94% of the window, and again closes it, as `pr-timeline` does. Esc closes it too. A report or task opened from it shows behind the dialog.
+- A layout can also place a `ph-inbox` block in its sidebar: the same lists, or with `compact` only the Inbox header bar (as the `space-tree` layout does).
 - **Tasks**, a 31 px header in 11.5 px `dim` text with a `+` button (New task). With no tasks it says "Pick up a report below, or start a task with +."
   - A task is a 46 px row with 8 px corners. Line one is the agent's status mark and the title. Line two, 11.5 px `dim`, is `repo · branch` (or "cloud task") on the left and tokens on the right:
     `no worktree` (`blocked`), `±3` uncommitted files (`ansi3`), `↑2` unpushed commits (`ansi2`), `☁ in progress` for a cloud run (`working` while queued or in progress, `blocked` when failed), `#123` with ` draft`, ` merged` or ` closed`, then `conflict`, `✗2` failing checks, `…` pending or `✓` passed, `appr` or `changes`.
@@ -62,7 +63,7 @@ A report is read in a pane, started locally (a worktree, a space and an agent), 
 
 ## Built from
 
-- `mods/ph-inbox/`, with `mod.json` `{ "place": "none", "title": "Inbox" }`, so only a layout, a tab or an overlay places it. `main.js` picks the view from `props().view`:
+- `mods/ph-inbox/`, with `mod.json` `{ "place": "none", "title": "Inbox", "overlay": { "kind": "dialog", "width": 0.96, "height": 0.94 } }`, so only a layout, a tab or an overlay places it, and `mod.open` opens it as that dialog. `main.js` picks the view from `props().view`:
   - none: the sidebar (`sidebar.js`).
   - `report`: the pane (`report.js`). `{ id }` pins it to one report.
   - `pickup`, `cloud`, `new`, `action`, `menu`, `report-menu`: the dialogs and menus (`dialogs.js`).
