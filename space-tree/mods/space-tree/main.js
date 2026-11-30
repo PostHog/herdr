@@ -36,7 +36,11 @@ const PIECE_BLOCKS = [
   { id: "back-forward", mod: "back-forward" },
   { id: "inbox", mod: "ph-inbox" },
   { id: "claude-usage", mod: "claude-usage" },
+  { id: "todos", mod: "agent-todos" },
+  { id: "todos-button", mod: "agent-todos" },
 ];
+// The agent-todos piece's lists, keyed by terminal: { [address]: { items: [{ done }] } }.
+const TODOS = "agent-todos";
 const PIECES_MS = 2000;
 const installed = (mod) => readTextFile(`${appHome()}/mods/${mod}/main.js`).then((text) => text != null, () => false);
 
@@ -118,6 +122,8 @@ export default class SpaceTree extends View {
     cx.spawn(async (cx) => {
       const devboxMenu = await installed("coder-devbox");
       if (devboxMenu !== this.devboxMenu) { this.devboxMenu = devboxMenu; cx.notify(); }
+      const todos = await installed("agent-todos");
+      if (todos !== this.todos) { this.todos = todos; cx.notify(); }
       // Applied on a change and once at start, not compared with layout(): its `hidden` is the
       // file's, while the shown state Herdr keeps from earlier show and hide commands can differ.
       for (const block of PIECE_BLOCKS) {
@@ -304,6 +310,17 @@ export default class SpaceTree extends View {
       .tooltip(g.linked ? `Worktree on ${g.branch}` : `On ${g.branch}`)
       .child(svg("mods/workspace-chrome/git-branch.svg").size(11).flex_none())
       .child(div().min_w(0).truncate().child(g.branch));
+  }
+
+  // How many of your to-dos for this agent are still open (the agent-todos piece).
+  todoCount(t, address) {
+    if (!this.todos) return null;
+    const open = (shared(TODOS)?.[address]?.items ?? []).filter((item) => !item.done).length;
+    if (!open) return null;
+    return h_flex().id(`todos-${address}`).flex_none().gap(3).px(4).h(18).rounded(5).items_center().text_size(11.5).text_color(t.accent)
+      .tooltip(`${open} to-do${open === 1 ? "" : "s"} left`)
+      .child(svg("mods/workspace-chrome/circle-check.svg").size(11).flex_none())
+      .child(String(open));
   }
 
   // One PR opens on GitHub; with more, the chip opens a list of them (space-tree-prs).
@@ -505,6 +522,7 @@ export default class SpaceTree extends View {
       .child(this.chevron(t, p.terminal, open, kids.length, top))
       .child(icon(p.program, 14, t.muted))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(st || on ? t.foreground : t.muted).child(tab.zoomed && on ? `${label(tab, p, many)} Z` : label(tab, p, many)))
+      .child(this.todoCount(t, p.terminal) ?? div())
       .child(prs.length ? this.prChip(t, p.terminal, prs) : this.branchTag(t, g, s.branch) ?? div())
       .child(this.status(t, st) ?? div())
       .when(on || this.hovered === id, (el) => el.child(this.closeButton(t, id, () => (many ? run("pane.close", { pane: p.pane }) : run("tab.close", { id: tab.id })))));

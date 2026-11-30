@@ -109,15 +109,30 @@
                   "hidden": true
                 },
                 {
-                  "id": "tabs",
+                  "id": "top-fill",
                   "type": "block",
                   "content": {
-                    "mod": "tabs"
+                    "mod": "space-tree-top"
                   },
                   "size": {
                     "weight": 1.0
                   },
                   "window_drag": true
+                },
+                {
+                  "id": "todos-button",
+                  "type": "block",
+                  "content": {
+                    "mod": "agent-todos",
+                    "props": {
+                      "button": true
+                    }
+                  },
+                  "size": {
+                    "px": 96.0
+                  },
+                  "window_drag": true,
+                  "hidden": true
                 }
               ]
             },
@@ -185,6 +200,19 @@
                   },
                   "min": 280.0,
                   "max": 900.0,
+                  "hidden": true
+                },
+                {
+                  "id": "todos",
+                  "type": "block",
+                  "content": {
+                    "mod": "agent-todos"
+                  },
+                  "size": {
+                    "px": 300.0
+                  },
+                  "min": 220.0,
+                  "max": 520.0,
                   "hidden": true
                 }
               ],
