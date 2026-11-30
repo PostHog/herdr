@@ -15,7 +15,6 @@ mkdir -p ~/.config/posthog-inbox
 cp posthog-inbox/config.example.json ~/.config/posthog-inbox/config.json
 chmod 600 ~/.config/posthog-inbox/config.json
 $EDITOR ~/.config/posthog-inbox/config.json   # add a PostHog personal API key
-herdr-app do layout.switch '{"name":"inbox"}'
 ```
 
 `config.json` has:
@@ -33,9 +32,16 @@ python3 ~/.config/herdr-app/mods/ph-inbox/phmcp.py check
 
 It needs `python3`, `git`, and the [GitHub CLI](https://cli.github.com) logged in (`gh auth login`) for pull requests.
 
-## Just the triage bar
+## Adding it to a layout
 
-To keep another layout's sidebar and add only the Inbox header (count, triage and refresh), give that layout a block like:
+The piece has no layout of its own. The `space-tree` layout already shows the Inbox header bar.
+For the full Tasks and Inbox lists, put a block in your layout's sidebar:
+
+```json
+{ "id": "inbox", "type": "block", "content": { "mod": "ph-inbox" }, "size": { "weight": 3 }, "min": 120 }
+```
+
+For only the Inbox header (count, triage and refresh):
 
 ```json
 { "id": "inbox", "type": "block", "content": { "mod": "ph-inbox", "props": { "compact": true } }, "size": { "px": 40 } }
