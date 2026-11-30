@@ -1,11 +1,13 @@
 // Spaces as one tree: each space, then its terminals and agents tab by tab, and
-// under an agent the sub-agents it started. A row names its branch when it isn't
-// the space's, worktrees included. Claude Code moves into a worktree without
+// under an agent the sub-agents it started. An agent's row shows the PR it works on
+// (agent-links.js, shared with pr-timeline), else the branch it last worked on, else its
+// checkout's branch when the checkout is its own. Claude Code moves into a worktree without
 // moving its process, so for Claude the folder comes from its transcript.
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, terminals, machines, focused, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, setAgentOrder, layout, appHome, window } from "herdr";
+import { loadEvents, workOf, prsByAgent } from "./agent-links.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -47,6 +49,8 @@ const AVATAR_DIR = "data/space-tree/avatars";
 const LUCIDE_DIR = "data/space-tree-icon/lucide-0.460.0";
 const AVATAR_MS = 24 * 3600000;
 const REMOTE_RETRY_MS = 10 * 60000;
+const PR_LIST_ROW_PX = 42;
+const PR_LIST_MAX_PX = 400;
 const githubRepo = (url) => url.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/)?.[1] ?? null;
 
 // The pull-requests piece's PR state, shortened to what a space row has room for.
@@ -92,6 +96,8 @@ export default class SpaceTree extends View {
     this.git = {}; // "machine\0cwd" -> { branch, linked } | null
     this.gitAt = {};
     this.claude = {}; // terminal address -> the folder its Claude session is in now
+    this.sessions = {}; // terminal address -> its Claude session { id, transcript, on }
+    this.work = {}; // terminal address -> what its session worked on (agent-links.js workOf)
     this.remotes = {}; // "machine\0top" -> { repo: its origin's GitHub "owner/name", or null; at }
     this.avatars = JSON.parse(localStorage.getItem("avatars") ?? "{}"); // owner -> { path, at }
     this.termCwd = {}; // terminal address -> its folder, for panes that report none (another machine's)
@@ -162,6 +168,7 @@ export default class SpaceTree extends View {
         await this.findClaudeFolders();
         await this.readGit();
         await this.findAvatars();
+        await this.readWork();
         if (!this.lucide) this.lucide = await readTextFile(`${appHome()}/${LUCIDE_DIR}/tags.json`).then(Boolean, () => false);
       } catch (e) {
         console.log(`space-tree: ${e}`);
@@ -176,6 +183,7 @@ export default class SpaceTree extends View {
   // transcript line carries the folder it worked in, a worktree after EnterWorktree.
   async findClaudeFolders() {
     const found = {};
+    const sessions = {};
     const machineOf = new Map(spaces().flatMap((s) => s.tabs.map((t) => [t.id, s.machine ?? null])));
     for (const p of panes()) {
       if (!p.terminal || p.program?.key !== "claude") continue;
@@ -191,12 +199,27 @@ export default class SpaceTree extends View {
       try { s = JSON.parse(text); } catch { continue; }
       if (!s.sessionId || !s.cwd) continue;
       const project = s.cwd.replace(/[^A-Za-z0-9]/g, "-");
+      sessions[p.terminal] = { id: s.sessionId, transcript: `${dir}/.claude/projects/${project}/${s.sessionId}.jsonl`, on };
       const tail = await exec("tail", ["-c", "200000", `${dir}/.claude/projects/${project}/${s.sessionId}.jsonl`], { on });
       const folders = tail.code === 0 ? [...tail.stdout.matchAll(/"cwd":"((?:[^"\\]|\\.)*)"/g)] : [];
       const last = folders.length ? JSON.parse(`"${folders.at(-1)[1]}"`) : s.cwd;
       found[p.terminal] = last;
     }
     this.claude = found;
+    this.sessions = sessions;
+  }
+
+  // What each Claude session worked on: the link hook's notes, else its transcript. A transcript's
+  // bare PR numbers belong to the repo of the checkout the session is in.
+  async readWork() {
+    const work = {};
+    for (const [address, session] of Object.entries(this.sessions)) {
+      const g = this.git[`${session.on ?? ""}\0${this.claude[address]}`];
+      const repo = (g && this.remotes[`${session.on ?? ""}\0${g.top}`]?.repo) || "";
+      const { events } = await loadEvents(session, { readTextFile, exec, linksDir: `${appHome()}/data/agent-links`, repo });
+      work[address] = workOf(events, Date.now());
+    }
+    this.work = work;
   }
 
   // Branch, and whether the folder is a linked worktree, per folder in view.
@@ -283,9 +306,11 @@ export default class SpaceTree extends View {
       .child(div().min_w(0).truncate().child(g.branch));
   }
 
+  // One PR opens on GitHub; with more, the chip opens a list of them (space-tree-prs).
   prChip(t, key, prs) {
     const [pr, ...more] = prs;
     const state = prState(pr);
+    const many = more.length > 0;
     return h_flex()
       .id(`pr-${key}`)
       .flex_none()
@@ -297,11 +322,18 @@ export default class SpaceTree extends View {
       .text_size(11.5)
       .text_color(t[PR_TONES[state.tone]] ?? t.dim)
       .hover((st) => st.bg(t.hover))
-      .tooltip(`#${pr.number} ${pr.title}\n${state.label}${more.length ? `\nAlso ${more.map((p) => `#${p.number}`).join(", ")}` : ""}`)
+      .tooltip(many ? `${prs.length} PRs: ${prs.map((p) => `#${p.number}`).join(", ")}` : `#${pr.number} ${pr.title}\n${state.label}`)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); exec("open", [pr.url]); })
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        if (!many) { exec("open", [pr.url]); return; }
+        const list = prs.map((p) => ({ number: p.number, title: p.title, url: p.url, ...prState(p) }));
+        const height = Math.min(PR_LIST_MAX_PX, 10 + PR_LIST_ROW_PX * list.length);
+        openOverlay({ mod: "space-tree-prs", kind: "popup", width: 340, height, props: { prs: list, height } });
+      })
       .child(svg("mods/workspace-chrome/git-compare.svg").size(11).flex_none())
-      .child(`#${pr.number}${more.length ? ` +${more.length}` : ""}`);
+      .child(`#${pr.number}${many ? ` +${more.length}` : ""}`)
+      .when(many, (el) => el.child(svg("mods/workspace-chrome/chevron-down.svg").size(9).flex_none()));
   }
 
   // The checkout ("machine\0top") a space's first terminal is in.
@@ -527,6 +559,24 @@ export default class SpaceTree extends View {
 
     const isAgent = (p) => Boolean(p.program?.agent || p.status);
     const shown = (p) => this.showTerminals || isAgent(p) || all.some((k) => k.parent === p.terminal);
+    // Which agent works on which PR (agent-links.js). A checkout's branch counts only when the
+    // agent has it to itself: agents sharing the main checkout all see its branch.
+    const machineOfTab = new Map(sp.flatMap((s) => s.tabs.map((tab) => [tab.id, s.machine ?? ""])));
+    const tabName = new Map(sp.flatMap((s) => s.tabs.map((tab) => [tab.id, tab.name ?? ""])));
+    const gitOf = (p) => this.git[`${machineOfTab.get(p.tab) ?? ""}\0${this.claude[p.terminal] ?? this.cwdOf(p)}`];
+    const matchable = ps.filter((p) => p.terminal && isAgent(p)).map((p) => {
+      const machine = machineOfTab.get(p.tab) ?? "";
+      const g = gitOf(p);
+      return { address: p.terminal, tab_name: tabName.get(p.tab), status: p.status, on: machine || null, git: g ? { ...g, repo: this.remotes[`${machine}\0${g.top}`]?.repo ?? null } : null, work: this.work[p.terminal] ?? null };
+    });
+    const prsOf = prsByAgent(openPrs, matchable, (pr) => `#${pr.number}`);
+    const sharing = new Map();
+    for (const agent of matchable) {
+      if (!agent.git || agent.git.linked) continue;
+      const key = `${agent.on ?? ""}\0${agent.git.top}`;
+      sharing.set(key, (sharing.get(key) ?? 0) + 1);
+    }
+    const ownCheckout = (s, g) => g.linked || (sharing.get(`${s.machine ?? ""}\0${g.top}`) ?? 0) <= 1;
 
     const order = [];
     const spaceRows = (s) => {
@@ -542,9 +592,11 @@ export default class SpaceTree extends View {
         if (isAgent(p)) order.push(p.terminal);
         const kids = tree(p.terminal);
         const g = this.git[`${s.machine ?? ""}\0${this.claude[p.terminal] ?? this.cwdOf(p)}`];
-        const repo = g && this.remotes[`${s.machine ?? ""}\0${g.top}`]?.repo?.toLowerCase();
-        const prs = g ? openPrs.filter((pr) => pr.headSha === g.sha || (repo && pr.repo?.toLowerCase() === repo && !quiet(g.branch) && pr.headRef === g.branch)) : [];
-        const row = this.terminalRow(t, s, tab, p, split, kids, 1, g, prs);
+        const prs = prsOf.get(p.terminal) ?? [];
+        // With no PR, the branch it last worked on; a shared checkout's branch says nothing about it.
+        const current = this.work[p.terminal]?.current;
+        const branch = current ? { branch: current.branch, linked: current.worktree } : g && ownCheckout(s, g) ? g : null;
+        const row = this.terminalRow(t, s, tab, p, split, kids, 1, branch, prs);
         if (this.folded.has(p.terminal)) return [row];
         return [row, ...kids.map((k) => this.subRow(t, k, k.lines))];
       }))];
