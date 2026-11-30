@@ -1,4 +1,4 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, run, props, agents, spaces, home, openOverlay, closeOverlay, nextCommand, notify, playSound, shared, setShared } from "herdr";
 import { WINDOWS, tapPath, auth, configDir, projectsDir, connection, connect, disconnect, upgrade, prune, clearReports, ensureDataDir, limits, sessionOf, findTranscript, Totals, modelName } from "./data.js";
@@ -14,6 +14,18 @@ const ACCOUNT = "claude-usage.account";
 const AUTH_WATCH = "claude-usage.authWatch";
 const WATCH_FOR = 120000;
 const DEFAULTS = { warn: 80, urgent: 95, sound: true };
+const BAR_W = 40;
+const CLAUDE_ICON = "icons/claude.svg";
+const BAR_LABELS = { five_hour: "5h", seven_day: "wk", spend_limit: "spend" };
+const BAR_TEXT = {
+  loading: "Claude usage",
+  missing: "Claude Code isn't installed",
+  signedout: "Claude Code is signed out",
+  unlinked: "Connect Claude usage",
+  nolimits: "No plan limits",
+  waiting: "Usage arrives with the next reply",
+  error: "Claude usage unavailable",
+};
 const PLANS = { pro: "Claude Pro", max: "Claude Max", team: "Claude Team", enterprise: "Claude Enterprise", ultra: "Claude Ultra" };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -45,6 +57,17 @@ function until(sec) {
   return h < 24 ? `, in ${h}h ${m}m` : "";
 }
 
+// The time left until a reset, as short as it goes: "38m", "3h 12m", "2d 10h".
+function left(sec) {
+  const ms = sec * 1000 - Date.now();
+  if (ms <= 0) return null;
+  const m = Math.max(1, Math.round(ms / 60000));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
 function ago(ms) {
   const m = Math.floor(Math.max(0, ms) / 60000);
   if (m < 1) return "just now";
@@ -70,6 +93,8 @@ export default class ClaudeUsage extends View {
   init(_props, cx) {
     this.overlay = props()?.overlay ?? null;
     this.page = props()?.page ?? "usage";
+    // One line for a status bar, instead of the sidebar card.
+    this.inline = Boolean(props()?.bar);
     this.auth = null;
     this.authAt = 0;
     this.link = null;
@@ -321,7 +346,8 @@ export default class ClaudeUsage extends View {
 
   render(cx) {
     const t = theme();
-    return this.overlay ? this.renderSettings(t, cx) : this.renderStrip(t, cx);
+    if (this.overlay) return this.renderSettings(t, cx);
+    return this.inline ? this.renderBar(t) : this.renderStrip(t, cx);
   }
 
   renderRail(t, s) {
@@ -341,6 +367,32 @@ export default class ClaudeUsage extends View {
       .tooltip(tip)
       .on_click(() => this.openSettings(s.kind === "ok" || s.kind === "waiting" ? "usage" : "account"))
       .children(rows);
+  }
+
+  renderBar(t) {
+    const s = this.state();
+    const seen = shared(SEEN);
+    const stale = Boolean(this.failed || this.authError);
+    const old = stale || (seen?.at && Date.now() - seen.at > DIM_AFTER);
+    const shown = s.kind === "ok" ? WINDOWS.filter((w) => this.data.windows[w.key]) : [];
+    const tip = s.kind === "ok"
+      ? [...shown.map((w) => `${w.long}: ${Math.round(this.data.windows[w.key].used)}%, ${resetText(this.data.windows[w.key].resets, true)}`), stale ? "Couldn't refresh" : seen?.at ? `Updated ${ago(Date.now() - seen.at)}` : null].filter(Boolean).join("\n")
+      : s.text;
+    return h_flex().id("cu-bar").size_full().px(14).gap(14).items_center().overflow_hidden()
+      .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).cursor_pointer()
+      .tooltip(tip)
+      .on_click(() => this.openSettings(s.kind === "ok" || s.kind === "waiting" ? "usage" : "account"))
+      .child(image(CLAUDE_ICON).w(13).h(13).flex_none())
+      .when(s.kind !== "ok", (el) => el.child(div().min_w(0).truncate().text_color(t.muted).child(BAR_TEXT[s.kind] ?? s.text)))
+      .children(shown.map((w) => {
+        const v = this.data.windows[w.key];
+        const remaining = left(v.resets);
+        const tone = !remaining ? t.muted : v.used >= prefs().warn ? this.color(t, v.used) : t.muted;
+        return h_flex().flex_none().gap(6).items_center().when(Boolean(old), (el) => el.opacity(0.6))
+          .child(div().text_color(t.dim).child(BAR_LABELS[w.key] ?? w.label))
+          .child(div().w(BAR_W).flex_none().child(this.bar(t, remaining ? v.used : 0, 4)))
+          .child(div().text_color(tone).child(remaining ? `${Math.round(v.used)}% · ${remaining}` : "--"));
+      }));
   }
 
   renderStrip(t, cx) {

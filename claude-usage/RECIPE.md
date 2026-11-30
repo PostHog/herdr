@@ -27,6 +27,12 @@ Its Settings dialog adds real token counts for each Claude Code session in Herdr
   - **Usage**: the plan limits again with the time left until each reset, a table of every Claude Code session in Herdr on this computer (session, model, output tokens, input plus cache write, cache read), and the alert levels with minus and plus buttons and a "Sound when urgent" box.
   - **Account**: the Claude account (signed in or out, email, plan, when the login expires) with Log in or Log out, and the Claude Code connection with Connect or Disconnect, the statusline command it sets and the command it still runs.
 
+## As one line
+
+With `"props": { "bar": true }`, the block draws one line for a status bar instead of the card: the Claude icon, then each limit's short name (`5h`, `wk`), a 40 px bar, the percentage and the time until it resets ("92% · 38m", "74% · 2d 10h"), in the warn or urgent color past those levels.
+Without numbers it says what's missing in a few words ("Connect Claude usage", "Claude Code is signed out").
+Hover for the reset times and when the numbers last changed; a click opens Settings, as the card does. The `space-tree` piece's layout puts it in its status bar.
+
 ## How it behaves
 
 - A click on the strip opens Settings on Usage. The settings icon opens Usage, or Account when the strip has no numbers.

@@ -1,10 +1,10 @@
-// Herdr's `workspace-status` bar, plus a hint for each key bound to a mod this repo installed
+// The bar under the terminals: a hint for each key bound to a mod this repo installed
 // (`mod.open:<mod>` or one of its commands, `<mod>.<command>`), so the shortcuts pieces add
 // show beside the palette's.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, readTextFile, appHome } from "herdr";
+import { theme, run, window, keys, readTextFile, appHome } from "herdr";
 
 const MANIFEST = ".posthog-herdr-files";
 const REFRESH_MS = 5000;
@@ -61,16 +61,8 @@ export default class SpaceTreeStatus extends View {
 
   render() {
     const t = theme();
-    const space = spaces().find((s) => s.active);
-    const list = agents();
-    const needs = list.filter((a) => a.status === "blocked").length;
-    const label = (icon, text) => h_flex().flex_none().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     const hint = (id, text, go) => div().id(id).flex_none().text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.muted)).on_click(go).child(text);
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
-      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
-      .when(Boolean(space?.branch), (el) => el.child(label("branch", space.branch)))
-      .child(h_flex().flex_none().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`)
-        .when(needs > 0, (el) => el.child(div().text_color(t.blocked).child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
       .child(h_flex().flex_1().min_w(0).overflow_hidden().justify_end().gap(16)
         .children(this.shortcuts().map((k) => hint(`key-${k.keys}`, `${keyLabel(k.keys)}  ${this.titles[k.mod]}`, k.go)))
         .child(hint("palette", this.paletteHint(), () => run("app.palette"))));
