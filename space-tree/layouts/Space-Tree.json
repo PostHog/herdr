@@ -105,10 +105,10 @@
               "hidden": true
             },
             {
-              "id": "top-fill",
+              "id": "tabs",
               "type": "block",
               "content": {
-                "mod": "space-tree-top"
+                "mod": "tabs"
               },
               "size": {
                 "weight": 1.0

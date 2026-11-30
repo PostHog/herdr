@@ -29,7 +29,7 @@ The `Pull-Requests` layout with one tree in place of the spaces and agents lists
 - A sub-agent row focuses its pane, or peeks at it when it has none; its X closes the pane or ends the sub-agent.
 - A space row selects the space on click and opens its menu on right-click: Herdr's space menu plus "Change icon". On hover, its `+` opens Herdr's new-tab menu there.
 - The PR page isn't part of the layout: `cmd-shift-g` and the PR panel's `⤢` open it as a dialog over most of the window, as `pr-timeline` does, and `cmd-shift-g` or Esc closes it.
-- The bar above the panes has no tabs, since the tree lists them: the `back-forward` piece's arrows, then room to drag the window (`space-tree-top`), then the `agent-todos` piece's To-do button.
+- The bar above the panes: the `back-forward` piece's arrows, then Herdr's tab bar for the space you're in, then the `agent-todos` piece's To-do button.
 - `agent.next` and `agent.prev` follow the tree's order.
 - The status bar at the bottom starts with your Claude limits when the `claude-usage` piece is on: the Claude icon, then `5h` and `wk`, each with a bar, the percentage used and the time until it resets ("13% · 1h 34m", "2% · 5d 10h"). Hover for the reset times; a click opens its Settings. The rest of the bar is a hint for each global key bound to a mod this repo installed (`mod.open:<mod>` or `<mod>.<command>`, read from `keys()` and `.posthog-herdr-files`), named by the mod's `mod.json` title, beside the palette's "commands" hint. A click runs it. Enabling or disabling a piece updates the hints within 5 seconds.
 
@@ -42,5 +42,4 @@ The `Pull-Requests` layout with one tree in place of the spaces and agents lists
 - `mods/space-tree-menu/main.js`: the space items of Herdr's `menu` mod, plus "Change icon".
 - `mods/space-tree-icon/main.js`: the icon picker, a virtual list so only the rows on screen are drawn. It keeps each space's choice in Herdr's shared state (`space-tree.icons`, space id to icon name).
 - `mods/space-tree-icon/lucide.js`: the icons aren't in this repo. The first time the picker opens, it downloads `lucide-static` 0.460.0 from npm (4.7 MB, ISC), checks its SHA-256, and unpacks `icons/`, `tags.json` and `LICENSE` into `data/space-tree-icon/lucide-0.460.0/` under Herdr's home. Until then, the picker says it's downloading, and the tree shows the default for spaces with a picked icon.
-- `mods/space-tree-top/main.js`: the top bar's blank middle, in the theme's `chrome` with a bottom `border`.
 - `mods/space-tree-status/main.js`: the piece shortcut hints and the palette hint. It leaves out the machine, branch and agent count Herdr's `workspace-status` shows: the tree already has them.
