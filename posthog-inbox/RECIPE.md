@@ -1,12 +1,13 @@
 # PostHog inbox
 
 The PostHog self-driving inbox in Herdr's sidebar, with tasks in their own git worktrees.
-Herdr's main layout, with the agents list replaced by two lists: Tasks, the work you picked up or started, each with its agent, git and pull-request state, and Inbox, the PostHog reports waiting for you.
+A mod, `ph-inbox`, for a layout's sidebar, with two lists: Tasks, the work you picked up or started, each with its agent, git and pull-request state, and Inbox, the PostHog reports waiting for you.
 A report is read in a pane, started locally (a worktree, a space and an agent), handed to a PostHog cloud task, or sorted by keyboard in a triage round.
 
 ## What you see
 
-- The left sidebar, 300 px wide, in the `chrome` color: the brand bar (46 px), the spaces list (weight 1), this mod (weight 3), the footer (69 px). The rest of the window is Herdr's main layout unchanged.
+- `cmd-shift-i` (`mod.open:ph-inbox`, in its `keys.json`) opens the Tasks and Inbox lists as a dialog of 96% by 94% of the window, and again closes it, as `pr-timeline` does. Esc closes it too. A report or task opened from it shows behind the dialog.
+- A layout can also place a `ph-inbox` block in its sidebar: the same lists, or with `compact` only the Inbox header bar (as the `space-tree` layout does).
 - **Tasks**, a 31 px header in 11.5 px `dim` text with a `+` button (New task). With no tasks it says "Pick up a report below, or start a task with +."
   - A task is a 46 px row with 8 px corners. Line one is the agent's status mark and the title. Line two, 11.5 px `dim`, is `repo · branch` (or "cloud task") on the left and tokens on the right:
     `no worktree` (`blocked`), `±3` uncommitted files (`ansi3`), `↑2` unpushed commits (`ansi2`), `☁ in progress` for a cloud run (`working` while queued or in progress, `blocked` when failed), `#123` with ` draft`, ` merged` or ` closed`, then `conflict`, `✗2` failing checks, `…` pending or `✓` passed, `appr` or `changes`.
@@ -62,8 +63,7 @@ A report is read in a pane, started locally (a worktree, a space and an agent), 
 
 ## Built from
 
-- `layouts/inbox.json`: Herdr's `main` layout with the sidebar at 300 px and `sidebar-lists` holding `spaces` (weight 1, min 90) and `{ "mod": "ph-inbox" }` (weight 3, min 120) where the agents list was. `layouts/inbox.svg` is its preview.
-- `mods/ph-inbox/`, with `mod.json` `{ "place": "none", "title": "Inbox" }`, so only a layout, a tab or an overlay places it. `main.js` picks the view from `props().view`:
+- `mods/ph-inbox/`, with `mod.json` `{ "place": "none", "title": "Inbox", "overlay": { "kind": "dialog", "width": 0.96, "height": 0.94 } }`, so only a layout, a tab or an overlay places it, and `mod.open` opens it as that dialog. `main.js` picks the view from `props().view`:
   - none: the sidebar (`sidebar.js`).
   - `report`: the pane (`report.js`). `{ id }` pins it to one report.
   - `pickup`, `cloud`, `new`, `action`, `menu`, `report-menu`: the dialogs and menus (`dialogs.js`).

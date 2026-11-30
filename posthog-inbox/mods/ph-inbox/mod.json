@@ -1,1 +1,1 @@
-{ "place": "none", "title": "Inbox" }
+{ "place": "none", "title": "Inbox", "overlay": { "kind": "dialog", "width": 0.96, "height": 0.94 } }
