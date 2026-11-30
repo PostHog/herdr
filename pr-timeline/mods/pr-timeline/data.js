@@ -467,7 +467,7 @@ export async function connectHook() {
   const state = await hookState();
   if (!state.settings) throw new Error(state.error);
   if (state.connected) return;
-  const settings = structuredClone(state.settings);
+  const settings = JSON.parse(JSON.stringify(state.settings));
   settings.hooks = settings.hooks ?? {};
   settings.hooks.PostToolUse = [...(settings.hooks.PostToolUse ?? []), { matcher: "Bash", hooks: [{ type: "command", command: hookCommand() }] }];
   await writeSettings(state, settings);
@@ -476,7 +476,7 @@ export async function connectHook() {
 export async function disconnectHook() {
   const state = await hookState();
   if (!state.settings || !state.connected) return;
-  const settings = structuredClone(state.settings);
+  const settings = JSON.parse(JSON.stringify(state.settings));
   const groups = settings.hooks.PostToolUse.map((group) => ({ ...group, hooks: (group.hooks ?? []).filter((hook) => !isOurs(hook)) })).filter((group) => group.hooks.length);
   if (groups.length) settings.hooks.PostToolUse = groups;
   else delete settings.hooks.PostToolUse;
