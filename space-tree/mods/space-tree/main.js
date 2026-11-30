@@ -97,7 +97,6 @@ function label(tab, p, many) {
 export default class SpaceTree extends View {
   init(_props, cx) {
     this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]"));
-    this.showTerminals = localStorage.getItem("terminals") === "shown";
     this.git = {}; // "machine\0cwd" -> { branch, linked } | null
     this.gitAt = {};
     this.claude = {}; // terminal address -> the folder its Claude session is in now
@@ -158,12 +157,6 @@ export default class SpaceTree extends View {
   fold(id, cx) {
     this.folded.has(id) ? this.folded.delete(id) : this.folded.add(id);
     localStorage.setItem("folded", JSON.stringify([...this.folded]));
-    cx.notify();
-  }
-
-  toggleTerminals(cx) {
-    this.showTerminals = !this.showTerminals;
-    localStorage.setItem("terminals", this.showTerminals ? "shown" : "hidden");
     cx.notify();
   }
 
@@ -584,7 +577,6 @@ export default class SpaceTree extends View {
     const nested = new Set(all.filter((k) => k.parent && all.some((p) => p.address === k.parent)).map((k) => k.address));
 
     const isAgent = (p) => Boolean(p.program?.agent || p.status);
-    const shown = (p) => this.showTerminals || isAgent(p) || all.some((k) => k.parent === p.terminal);
     // Which agent works on which PR (agent-links.js). A checkout's branch counts only when the
     // agent has it to itself: agents sharing the main checkout all see its branch.
     const machineOfTab = new Map(sp.flatMap((s) => s.tabs.map((tab) => [tab.id, s.machine ?? ""])));
@@ -609,7 +601,7 @@ export default class SpaceTree extends View {
       const tabs = s.tabs.filter((tab) => !tab.settled || tab.active);
       const groups = tabs.map((tab) => {
         const panesInTab = ps.filter((p) => p.tab === tab.id && p.terminal && !nested.has(p.terminal));
-        return { tab, mine: panesInTab.filter(shown), split: panesInTab.length > 1 };
+        return { tab, mine: panesInTab, split: panesInTab.length > 1 };
       });
       const count = groups.reduce((n, g) => n + g.mine.length, 0);
       const head = this.spaceRow(t, s, colors[s.id], count, s.status, glyphs[s.id], avatars[s.id]);
@@ -641,12 +633,6 @@ export default class SpaceTree extends View {
       .child(h_flex().h(31).pl(16).pr(10).flex_none().items_center().justify_between().text_size(11.5).text_color(t.dim)
         .child("Spaces")
         .child(h_flex().gap(2).items_center()
-          .child(div().id("space-terminals").size(26).flex_none().flex().items_center().justify_center().rounded(6)
-            .text_color(this.showTerminals ? t.foreground : t.dim)
-            .when(this.showTerminals, (el) => el.bg(t.raised))
-            .hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .tooltip(this.showTerminals ? "Hide terminals that aren't agents" : "Show every terminal")
-            .on_click((_e, cx) => this.toggleTerminals(cx)).child(svg("mods/workspace-chrome/terminal.svg").size(14)))
           .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14)))))
       .child(v_flex().id("tree").flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always")

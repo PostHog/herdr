@@ -1,6 +1,6 @@
 # Space tree
 
-The `Pull-Requests` layout with one tree in place of the spaces and agents lists: spaces, then their agents, then each agent's sub-agents.
+The `Pull-Requests` layout with one tree in place of the spaces and agents lists: spaces, then their terminals and agents, then each agent's sub-agents.
 
 ## What you see
 
@@ -12,10 +12,8 @@ The `Pull-Requests` layout with one tree in place of the spaces and agents lists
   The picker has all 1,539 Lucide icons (downloaded the first time it opens), a hand-picked 95 first, and a search field that matches their names and Lucide's tags ("money" finds the dollar sign). Up, down and Tab move through the matches, with the highlighted icon's name under the grid; Enter or a click picks, and the first tile goes back to the default (the GitHub avatar, or the letter).
   Each space keeps its own icon, so worktrees of one repo can look different.
   Folded, it shows its most urgent agent's status.
-- Under a space, one row per agent, tab by tab: the program's icon, the tab's name or what the program says it's doing, then a branch tag and the agent's status.
+- Under a space, one row per terminal, tab by tab: the program's icon, the tab's name or what the program says it's doing, then a branch tag and the agent's status.
   A tab split into panes gets a row per pane.
-  Terminals that aren't agents stay out of the tree, except ones that started sub-agents; the `>_` button shows them all.
-  The terminal button beside the header's `+` shows every terminal, and remembers the choice.
 - The branch tag shows only when the terminal isn't on the space's branch, or sits in a git worktree (in the theme's magenta).
   For Claude Code it follows the worktree the session moved into, read from the session's transcript, since Claude Code's process stays in the main checkout.
 - In the branch tag's place, an agent on one of your open PRs (from the `pull-requests` panel) shows the PR instead, with `+N` when it's on more than one.
