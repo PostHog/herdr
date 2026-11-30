@@ -1,7 +1,7 @@
 # Pull Requests
 
 Herdr's main layout with a pull request panel and a full-page PR workspace.
-The panel sits under the agents list. In the `Pull-Requests` layout, `cmd-shift-g` swaps the terminals for the full page and back. One mod (`prs`) draws both, and runs agent fixes and reviews on this computer or any Herdr machine.
+The panel sits under the agents list. In the `Pull-Requests` layout, `cmd-shift-g` swaps the terminals for the full page and back; in a layout without the page, it opens and closes the page as a dialog of 96% by 94% of the window. One mod (`prs`) draws both, and runs agent fixes and reviews on this computer or any Herdr machine.
 
 ## What you see
 
@@ -61,7 +61,7 @@ The panel sits under the agents list. In the `Pull-Requests` layout, `cmd-shift-
 - **Trunk queue state** comes only from the Trunk CLI: `trunk merge status <n>` for your PRs, and the queue listing for review requests. Pending, Testing, Tests Passed and Pending Failure count as in the queue; Not Ready doesn't. Trunk labels and comments aren't read, so without a working CLI no Trunk state shows.
 - **Stack depth:** in the Trunk repo, when `stack-depth / Stack depth` is a PR's only failing check, it's taken out of the check counts and the next step reads "Stack too deep" (or "Stack depth not checked"), since the stack's shape is what's wrong, not the code. The PR isn't ready to merge and needs attention, and workflows see neither checks passed nor checks failed. If that lookup fails, the whole refresh fails and the last good data stays.
 - **Notifications:** approved, changes requested, checks failing, stack too deep, visual changes to approve, merged, queue failed or cancelled, a new direct review request, and a tracked service going into a major outage (once per outage, with its first open incident). Clicking one opens the page in `Pull-Requests`.
-- **Commands:** `prs.toggle` flips the work area between terminals and the page (`keys.json` binds `cmd-shift-g`).
+- **Commands:** `prs.toggle` flips the work area between terminals and the page, or opens and closes the page's dialog in a layout without a `pr-center` stack (`keys.json` binds `cmd-shift-g`). The open dialog's overlay id is kept in shared state as `prs.page.overlay`, cleared when it closes.
 
 ## Built from
 

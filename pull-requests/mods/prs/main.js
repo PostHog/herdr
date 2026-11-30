@@ -67,7 +67,16 @@ const hasPage = () => Boolean(findNode(layout(), VIEW_STACK));
 const pageShown = () => findNode(layout(), VIEW_STACK)?.active === PAGE_NODE;
 const showView = (child) => hasPage() && run("layout.select", { stack: VIEW_STACK, child });
 
-const PAGE_DIALOG = { mod: "prs", kind: "dialog", width: 1180, height: 800, props: { page: true } };
+const PAGE_DIALOG = { mod: "prs", kind: "dialog", width: 0.96, height: 0.94, props: { page: true } };
+const PAGE_OVERLAY = "prs.page.overlay";
+
+function toggleDialog() {
+  const open = shared(PAGE_OVERLAY);
+  if (open) {
+    closeOverlay(open);
+    setShared(PAGE_OVERLAY, null);
+  } else setShared(PAGE_OVERLAY, openOverlay(PAGE_DIALOG));
+}
 
 function leavePage() {
   if (props()?.overlay) return closeOverlay(props().overlay);
@@ -78,11 +87,11 @@ function leavePage() {
 }
 
 function toggleView() {
-  if (!hasPage()) return;
   const last = shared("prs.toggleAt") ?? 0;
   if (Date.now() - last < 500) return;
   setShared("prs.toggleAt", Date.now());
-  if (pageShown()) leavePage();
+  if (!hasPage()) toggleDialog();
+  else if (pageShown()) leavePage();
   else showView(PAGE_NODE);
 }
 
@@ -266,6 +275,10 @@ function filterMatches(filter, pr) {
 }
 
 export default class Prs extends View {
+  close() {
+    if (props()?.page && props()?.overlay && shared(PAGE_OVERLAY) === props().overlay) setShared(PAGE_OVERLAY, null);
+  }
+
   init(_props, cx) {
     const p = props() ?? {};
     this.mode = p.mode ?? "panel";
@@ -323,6 +336,10 @@ export default class Prs extends View {
       cx.notify();
     });
     this.leader = !props()?.page;
+    if (props()?.page && props()?.overlay) {
+      setShared(PAGE_OVERLAY, props().overlay);
+      this.handle.focus();
+    }
     this.seenPageRequest = requested?.at ?? null;
     this.seenRefreshAll = shared("prs.refreshAll") ?? null;
     this.publishedStatus = null;
@@ -648,7 +665,7 @@ export default class Prs extends View {
   openPage(page) {
     setShared("prs.page.request", { page: page ?? this.sidebarTab, at: Date.now() });
     if (hasPage()) showView(PAGE_NODE);
-    else openOverlay(PAGE_DIALOG);
+    else if (!shared(PAGE_OVERLAY)) toggleDialog();
   }
 
   refreshAll(cx) {
