@@ -48,6 +48,7 @@ const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 const GIT_MS = 30000;
 const CLAUDE_MS = 10000;
 const INDENT = 14;
+const CLOSE_PX = 18;
 const AVATAR_DIR = "data/space-tree/avatars";
 // Where the space-tree-icon picker unpacks Lucide (its lucide.js; Herdr doesn't import across mods).
 const LUCIDE_DIR = "data/space-tree-icon/lucide-0.460.0";
@@ -439,7 +440,7 @@ export default class SpaceTree extends View {
       .when(this.hovered === id, (el) => el.child(newTab));
   }
 
-  // Tracks the pointer for the close buttons, which show on hover and on the focused row.
+  // Tracks the pointer for the close buttons, which take the status indicator's place on hover.
   hoverable(el, id) {
     return el.on_hover((on, cx) => {
       if (on) this.hovered = id;
@@ -448,10 +449,15 @@ export default class SpaceTree extends View {
     });
   }
 
+  // The status and the close button share this slot, so hovering a row doesn't move its chips.
+  trailing(child) {
+    return h_flex().min_w(CLOSE_PX).flex_none().justify_center().child(child ?? div());
+  }
+
   closeButton(t, id, action) {
     return div()
       .id(`close-${id}`)
-      .size(18)
+      .size(CLOSE_PX)
       .flex_none()
       .flex()
       .items_center()
@@ -524,8 +530,9 @@ export default class SpaceTree extends View {
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(st || on ? t.foreground : t.muted).child(tab.zoomed && on ? `${label(tab, p, many)} Z` : label(tab, p, many)))
       .child(this.todoCount(t, p.terminal) ?? div())
       .child(prs.length ? this.prChip(t, p.terminal, prs) : this.branchTag(t, g, s.branch) ?? div())
-      .child(this.status(t, st) ?? div())
-      .when(on || this.hovered === id, (el) => el.child(this.closeButton(t, id, () => (many ? run("pane.close", { pane: p.pane }) : run("tab.close", { id: tab.id })))));
+      .child(this.trailing(this.hovered === id
+        ? this.closeButton(t, id, () => (many ? run("pane.close", { pane: p.pane }) : run("tab.close", { id: tab.id })))
+        : this.status(t, st)));
   }
 
   subRow(t, k, lines) {
@@ -544,8 +551,9 @@ export default class SpaceTree extends View {
         .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6))))
       .child(div().mr(6).child(icon(k.t.program, 13, t.muted)))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(k.t.name || k.t.template || k.t.program?.name || k.t.address))
-      .child(this.status(t, k.st) ?? div())
-      .when(this.hovered === id, (el) => el.child(this.closeButton(t, id, () => (k.pane ? run("pane.close", { pane: k.pane }) : run("terminal.kill", { terminal: k.t.address })))));
+      .child(this.trailing(this.hovered === id
+        ? this.closeButton(t, id, () => (k.pane ? run("pane.close", { pane: k.pane }) : run("terminal.kill", { terminal: k.t.address })))
+        : this.status(t, k.st)));
   }
 
   render() {
