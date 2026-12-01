@@ -41,6 +41,9 @@ const REVIEWS_QUERY = `query($q: String!, $after: String) { viewer { login }
 const TEAMS_QUERY = `query($org: String!, $login: String!) { organization(login: $org) {
   teams(first: 100, userLogins: [$login]) { nodes { combinedSlug } } } }`;
 
+const TEAM_MEMBERS_QUERY = `query($org: String!, $slug: String!) { organization(login: $org) {
+  team(slug: $slug) { members(first: 100) { nodes { login } } } } }`;
+
 const DETAIL_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     body
@@ -394,6 +397,31 @@ async function viewerTeams(orgs, login) {
   return teams;
 }
 
+const memberCache = new Map();
+
+async function teammates(teams) {
+  const logins = new Set();
+  for (const team of teams) {
+    if (!memberCache.has(team)) {
+      const [org, slug] = team.split("/");
+      try {
+        const data = await graphql(TEAM_MEMBERS_QUERY, { org, slug });
+        memberCache.set(team, (data.organization?.team?.members?.nodes ?? []).map((member) => member.login.toLowerCase()));
+      } catch {
+        memberCache.set(team, []);
+      }
+    }
+    for (const login of memberCache.get(team)) logins.add(login);
+  }
+  return logins;
+}
+
+function authorScope(node, team) {
+  if (team.has(node.author?.login?.toLowerCase())) return "team";
+  if (isBot(node.author) || OUTSIDE.includes(node.authorAssociation)) return "outside";
+  return "member";
+}
+
 const OUTSIDE = ["CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "NONE"];
 
 function sizePoints(lines) {
@@ -466,6 +494,7 @@ export async function fetchReviews(repos, trunk = null) {
   const { viewer, nodes } = await searchAll(REVIEWS_QUERY, `is:pr is:open review-requested:@me archived:false ${repoQualifier(repos)}`, 2);
   const orgs = [...new Set(nodes.map((node) => node.repository.nameWithOwner.split("/")[0]))];
   const teams = await viewerTeams(orgs, viewer);
+  const team = await teammates(teams);
   const now = Date.now();
   return nodes.map((node) => {
     const [pr] = applyTrunk([normalizePr(node, viewer)], trunk);
@@ -476,6 +505,7 @@ export async function fetchReviews(repos, trunk = null) {
     for (const thread of node.reviewThreads?.nodes ?? []) if (!thread.isResolved && thread.comments?.nodes?.[0]?.author?.login === viewer) mine++;
     Object.assign(pr, {
       authorAssociation: node.authorAssociation,
+      authorScope: authorScope(node, team),
       viewerLatestReview: node.viewerLatestReview?.state ?? null,
       requestedAt: node.timelineItems?.nodes?.[0]?.createdAt ?? null,
       via: { direct, teams: viaTeams },

@@ -205,7 +205,7 @@ export function statusLine(view, t, pr, { scope = "mine", group = null, buttons 
 
 export function prIcon(view, t, pr, { scope = "mine", group = null } = {}) {
   const next = scope === "mine" ? nextFor(view, pr, group).next : null;
-  return icon(t, next?.icon ?? (pr.isDraft ? "pr-draft" : "pr"), next?.tone ?? "muted", 13, Boolean(next?.spin));
+  return icon(t, next?.icon ?? (pr.isDraft ? "pr-draft" : "pr"), next?.tone ?? (pr.isDraft ? "dim" : "ok"), 13, Boolean(next?.spin));
 }
 
 export function progressLine(view, t, pr, group) {
