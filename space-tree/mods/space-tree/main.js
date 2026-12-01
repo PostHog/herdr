@@ -6,7 +6,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, terminals, machines, focused, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, setAgentOrder, layout, appHome, window } from "herdr";
+import { props, spaces, panes, terminals, machines, focused, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, setAgentOrder, layout, appHome, window } from "herdr";
 import { loadEvents, workOf, prsByAgent } from "./agent-links.js";
 
 function find(node, id) {
@@ -95,8 +95,7 @@ function label(tab, p, many) {
 }
 
 export default class SpaceTree extends View {
-  init(props, cx) {
-    this.agentsOnly = Boolean(props?.agentsOnly);
+  init(_props, cx) {
     this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]"));
     this.git = {}; // "machine\0cwd" -> { branch, linked } | null
     this.gitAt = {};
@@ -598,7 +597,8 @@ export default class SpaceTree extends View {
     const ownCheckout = (s, g) => g.linked || (sharing.get(`${s.machine ?? ""}\0${g.top}`) ?? 0) <= 1;
 
     const focusedTerminal = focused()?.terminal;
-    const listed = (p) => !this.agentsOnly || isAgent(p) || p.terminal === focusedTerminal || all.some((k) => k.parent === p.terminal);
+    const agentsOnly = Boolean(props()?.agentsOnly);
+    const listed = (p) => !agentsOnly || isAgent(p) || p.terminal === focusedTerminal || all.some((k) => k.parent === p.terminal);
     const order = [];
     const spaceRows = (s) => {
       const tabs = s.tabs.filter((tab) => !tab.settled || tab.active);
