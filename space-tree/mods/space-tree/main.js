@@ -6,7 +6,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, terminals, machines, focused, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, setAgentOrder, layout, appHome, window } from "herdr";
+import { props, spaces, panes, terminals, machines, focused, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, setAgentOrder, layout, appHome, window } from "herdr";
 import { loadEvents, workOf, prsByAgent } from "./agent-links.js";
 
 function find(node, id) {
@@ -160,7 +160,16 @@ export default class SpaceTree extends View {
     cx.notify();
   }
 
+  findLucide(cx) {
+    if (this.lucide) return;
+    cx.spawn(async (cx) => {
+      this.lucide = await readTextFile(`${appHome()}/${LUCIDE_DIR}/tags.json`).then(Boolean, () => false);
+      if (this.lucide) cx.notify();
+    });
+  }
+
   refresh(cx) {
+    this.findLucide(cx);
     if (this.busy) return;
     this.busy = true;
     cx.spawn(async (cx) => {
@@ -169,7 +178,6 @@ export default class SpaceTree extends View {
         await this.readGit();
         await this.findAvatars();
         await this.readWork();
-        if (!this.lucide) this.lucide = await readTextFile(`${appHome()}/${LUCIDE_DIR}/tags.json`).then(Boolean, () => false);
       } catch (e) {
         console.log(`space-tree: ${e}`);
       } finally {
@@ -596,12 +604,15 @@ export default class SpaceTree extends View {
     }
     const ownCheckout = (s, g) => g.linked || (sharing.get(`${s.machine ?? ""}\0${g.top}`) ?? 0) <= 1;
 
+    const focusedTerminal = focused()?.terminal;
+    const agentsOnly = Boolean(props()?.agentsOnly);
+    const listed = (p) => !agentsOnly || isAgent(p) || p.terminal === focusedTerminal || all.some((k) => k.parent === p.terminal);
     const order = [];
     const spaceRows = (s) => {
       const tabs = s.tabs.filter((tab) => !tab.settled || tab.active);
       const groups = tabs.map((tab) => {
         const panesInTab = ps.filter((p) => p.tab === tab.id && p.terminal && !nested.has(p.terminal));
-        return { tab, mine: panesInTab, split: panesInTab.length > 1 };
+        return { tab, mine: panesInTab.filter(listed), split: panesInTab.length > 1 };
       });
       const count = groups.reduce((n, g) => n + g.mine.length, 0);
       const head = this.spaceRow(t, s, colors[s.id], count, s.status, glyphs[s.id], avatars[s.id]);
