@@ -33,8 +33,13 @@ const REVIEW_FIELDS = `fragment ReviewFields on PullRequest {
   latestOpinionatedReviews(first: 20) { nodes { state author { login __typename } } }
   reviews(last: 50) { nodes { submittedAt author { login __typename } } }
   reviewThreads(first: 30) { nodes { isResolved comments(first: 1) { nodes { author { login __typename } } } } }
-  commits(last: 1) { nodes { commit { oid } } }
+  ${CHECK_COUNTS}
 }`;
+
+const MERGE_STATE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { mergeStateStatus } } }`;
+
+const MERGE_STATE_CONCURRENCY = 6;
 
 const REVIEWS_QUERY = `query($q: String!, $after: String) { viewer { login }
   search(query: $q, type: ISSUE, first: 20, after: $after) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ...ReviewFields } } } } ${REVIEW_FIELDS}`;
@@ -499,6 +504,7 @@ function reviewerCounts(node, author) {
   }
   const reviewers = new Map();
   for (const review of node.reviews?.nodes ?? []) {
+    if (!review.submittedAt) continue;
     const login = review.author?.login;
     if (login && login !== author && !approvers.has(login)) reviewers.set(login, review.author);
   }
@@ -509,10 +515,26 @@ function reviewerCounts(node, author) {
   return counts;
 }
 
+async function fillMergeStates(nodes) {
+  const queue = [...nodes];
+  const worker = async () => {
+    for (let node = queue.shift(); node; node = queue.shift()) {
+      const [owner, name] = node.repository.nameWithOwner.split("/");
+      try {
+        const data = await graphql(MERGE_STATE_QUERY, { owner, name, number: node.number });
+        node.mergeStateStatus = data.repository?.pullRequest?.mergeStateStatus ?? null;
+      } catch (error) {
+        if (error instanceof RateLimited) throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: MERGE_STATE_CONCURRENCY }, worker));
+}
+
 export async function fetchReviews(repos, trunk = null) {
   const { viewer, nodes } = await searchAll(REVIEWS_QUERY, `is:pr is:open review-requested:@me archived:false ${repoQualifier(repos)}`, 2);
   const orgs = [...new Set(nodes.map((node) => node.repository.nameWithOwner.split("/")[0]))];
-  const teams = await viewerTeams(orgs, viewer);
+  const [teams] = await Promise.all([viewerTeams(orgs, viewer), fillMergeStates(nodes.filter((node) => !node.isDraft))]);
   const team = await teammates(teams);
   const now = Date.now();
   return nodes.map((node) => {
