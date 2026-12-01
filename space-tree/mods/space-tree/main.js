@@ -95,7 +95,8 @@ function label(tab, p, many) {
 }
 
 export default class SpaceTree extends View {
-  init(_props, cx) {
+  init(props, cx) {
+    this.agentsOnly = Boolean(props?.agentsOnly);
     this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]"));
     this.git = {}; // "machine\0cwd" -> { branch, linked } | null
     this.gitAt = {};
@@ -596,12 +597,14 @@ export default class SpaceTree extends View {
     }
     const ownCheckout = (s, g) => g.linked || (sharing.get(`${s.machine ?? ""}\0${g.top}`) ?? 0) <= 1;
 
+    const focusedTerminal = focused()?.terminal;
+    const listed = (p) => !this.agentsOnly || isAgent(p) || p.terminal === focusedTerminal || all.some((k) => k.parent === p.terminal);
     const order = [];
     const spaceRows = (s) => {
       const tabs = s.tabs.filter((tab) => !tab.settled || tab.active);
       const groups = tabs.map((tab) => {
         const panesInTab = ps.filter((p) => p.tab === tab.id && p.terminal && !nested.has(p.terminal));
-        return { tab, mine: panesInTab, split: panesInTab.length > 1 };
+        return { tab, mine: panesInTab.filter(listed), split: panesInTab.length > 1 };
       });
       const count = groups.reduce((n, g) => n + g.mine.length, 0);
       const head = this.spaceRow(t, s, colors[s.id], count, s.status, glyphs[s.id], avatars[s.id]);

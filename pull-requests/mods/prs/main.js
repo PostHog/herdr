@@ -10,7 +10,7 @@ import { loadConfig, config, updateConfig, configPath, machineLabel } from "./co
 import { forgetCheckouts, checkoutFor } from "./runner.js";
 import { loadTrunk, dequeue, resetTrunk } from "./trunk.js";
 import { fetchServices, isIncident, queueService, statusOverview } from "./status.js";
-import { sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, splitByNeed, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
+import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, splitByNeed, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
 import { visualAsks, stackGroups, withoutDraftStacks, step, queueFor, withTrunkQueue } from "./steps.js";
 import { openClaude, pasteIntoClaude, CLAUDE_ICON } from "./claude.js";
 import { ago, button, iconButton, glyphButton, textIconButton, chip, badge, section, empty, field, menuItem, SPINNER, tone, TEXT, tint, avatar, countPill, codePill, gateStrip, titleText, readable } from "./ui.js";
@@ -68,11 +68,6 @@ const pageShown = () => findNode(layout(), VIEW_STACK)?.active === PAGE_NODE;
 const showView = (child) => hasPage() && run("layout.select", { stack: VIEW_STACK, child });
 
 const LAST_PAGE = "prs.page.last";
-const AUTHOR_SECTIONS = [
-  { scope: "team", label: "My team" },
-  { scope: "member", label: "Org members" },
-  { scope: "outside", label: "External" },
-];
 const PAGE_DIALOG = { mod: "prs", kind: "dialog", width: 0.96, height: 0.94, props: { page: true } };
 const PAGE_OVERLAY = "prs.page.overlay";
 
@@ -307,7 +302,7 @@ export default class Prs extends View {
     if (requested && Date.now() - requested.at < 15000) this.page = requested.page;
     if (!PAGES.some((page) => page.id === this.page)) this.page = "mine";
     this.sidebarTab = localStorage.getItem("sidebarTab") === "reviews" ? "reviews" : "mine";
-    this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? '["review:teams","queue:merged"]'));
+    this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? '["queue:merged"]'));
     this.trunk = shared("prs.cache.trunk") ?? null;
     this.serviceStatus = shared("prs.cache.services") ?? null;
     this.mineFailures = 0;
@@ -901,7 +896,9 @@ export default class Prs extends View {
           .font_semibold()
           .text_color(t.dim)
           .child(div().flex_1().child("TITLE"))
-          .child(columnsFit.gate === GATE_WIDTH
+          .child(this.page === "reviews"
+            ? div().w(statusWidth(columnsFit.gate)).flex_none().child("REVIEWERS")
+            : columnsFit.gate === GATE_WIDTH
             ? h_flex().w(statusWidth(columnsFit.gate)).flex_none().gap(3).children(GATE_HEADERS.map((label) => div().w(columnsFit.gate).flex_none().text_size(10).child(label)))
             : div().w(statusWidth(columnsFit.gate)).flex_none().child("READINESS"))
           .child(div().w(columnsFit.actions).flex_none())
@@ -1043,7 +1040,7 @@ export default class Prs extends View {
           h_flex().gap(6).items_center().child(prIcon(this, t, pr, { scope: "reviews" })).child(div().flex_1().min_w(0).child(this.titleLine(t, pr))),
           div().pl(19).truncate().text_size(TEXT.meta).text_color(t.dim).child(`${pr.repo}#${pr.number}${via ? ` · via ${via}` : ""} · updated ${ago(pr.updatedAt)}`),
         ],
-        v_flex().w(statusWidth(columnsFit.gate)).flex_none().gap(5).child(statusLine(this, t, pr, { scope: "reviews", buttons: false })).child(gateStrip(t, id, gatesFor(this, pr, null, "reviews"), { segment: columnsFit.gate, height: 4 })),
+        v_flex().w(statusWidth(columnsFit.gate)).flex_none().gap(5).child(statusLine(this, t, pr, { scope: "reviews", buttons: false })),
       );
     };
     const rows = visible.length ? [] : [empty(t, "No PRs waiting on your review.")];

@@ -24,15 +24,16 @@ const MY_PRS_QUERY = `query($q: String!, $after: String) { viewer { login }
 const REVIEW_FIELDS = `fragment ReviewFields on PullRequest {
   id number url title isDraft createdAt updatedAt additions deletions changedFiles
   author { login __typename } authorAssociation headRefName baseRefName isCrossRepository repository { nameWithOwner }
-  mergeable mergeStateStatus reviewDecision autoMergeRequest { enabledAt } mergeQueueEntry { state position }
+  mergeable reviewDecision autoMergeRequest { enabledAt } mergeQueueEntry { state position }
   stack { size } stackEntry { position }
   labels(first: 30) { nodes { name } }
   viewerLatestReview { state }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
   timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], first: 1) { nodes { ... on ReviewRequestedEvent { createdAt } } }
-  reviews(last: 10) { nodes { submittedAt author { login } } }
+  latestOpinionatedReviews(first: 20) { nodes { state author { login __typename } } }
+  reviews(last: 50) { nodes { submittedAt author { login __typename } } }
   reviewThreads(first: 30) { nodes { isResolved comments(first: 1) { nodes { author { login __typename } } } } }
-  ${CHECK_COUNTS}
+  commits(last: 1) { nodes { commit { oid } } }
 }`;
 
 const REVIEWS_QUERY = `query($q: String!, $after: String) { viewer { login }
@@ -454,18 +455,15 @@ export function reviewPriority(pr, now) {
   if (pr.isDraft) {
     gate = "not_ready";
     marker = { label: "Draft", points: 0 };
-  } else if (pr.mergeable === "CONFLICTING" || pr.reviewDecision === "CHANGES_REQUESTED" || (pr.checks.failed > 0 && pr.mergeState !== "UNSTABLE")) {
+  } else if (pr.mergeable === "CONFLICTING" || pr.reviewDecision === "CHANGES_REQUESTED") {
     gate = "waiting_on_author";
-    marker = { label: pr.mergeable === "CONFLICTING" ? "Conflicts" : pr.reviewDecision === "CHANGES_REQUESTED" ? "Changes requested" : "Checks failing", points: 0 };
+    marker = { label: pr.mergeable === "CONFLICTING" ? "Conflicts" : "Changes requested", points: 0 };
   } else if (descendants > 0 || pr.queued || (pr.autoMerge && pr.reviewDecision === "REVIEW_REQUIRED")) {
     gate = "blocking_others";
     if (descendants > 0) marker = { label: `Unblocks others ${descendants}`, points: Math.min(4 * descendants, 12) };
     else marker = { label: pr.queued ? "In merge queue" : "Auto-merge on", points: 0 };
   }
   if (marker?.points) terms.push(marker);
-  const c = pr.checks;
-  if (c.total > 0 && c.failed === 0 && c.inProgress === 0) terms.push({ label: "All checks green", points: 8 });
-  if (c.inProgress > 0) terms.push({ label: "Checks running", points: -4 });
   if (pr.reviewDecision === "APPROVED") terms.push({ label: "Last approval", points: 10 });
   if (pr.via.direct) terms.push({ label: "Asked directly", points: 8 });
   if (pr.threads.human - pr.threads.mine > 0) terms.push({ label: "Author replying", points: -6 });
@@ -490,6 +488,27 @@ export function comparePriority(a, b) {
   return b.priority.rank - a.priority.rank || b.priority.score - a.priority.score || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.number - b.number;
 }
 
+function reviewerCounts(node, author) {
+  const approvers = new Set();
+  const counts = { humanApproved: 0, botApproved: 0, humanReviewed: 0, botReviewed: 0 };
+  for (const review of node.latestOpinionatedReviews?.nodes ?? []) {
+    if (review.state !== "APPROVED" || !review.author) continue;
+    approvers.add(review.author.login);
+    if (isBot(review.author)) counts.botApproved++;
+    else counts.humanApproved++;
+  }
+  const reviewers = new Map();
+  for (const review of node.reviews?.nodes ?? []) {
+    const login = review.author?.login;
+    if (login && login !== author && !approvers.has(login)) reviewers.set(login, review.author);
+  }
+  for (const reviewer of reviewers.values()) {
+    if (isBot(reviewer)) counts.botReviewed++;
+    else counts.humanReviewed++;
+  }
+  return counts;
+}
+
 export async function fetchReviews(repos, trunk = null) {
   const { viewer, nodes } = await searchAll(REVIEWS_QUERY, `is:pr is:open review-requested:@me archived:false ${repoQualifier(repos)}`, 2);
   const orgs = [...new Set(nodes.map((node) => node.repository.nameWithOwner.split("/")[0]))];
@@ -512,6 +531,7 @@ export async function fetchReviews(repos, trunk = null) {
       stackSize: node.stack?.size ?? 1,
       stackPosition: node.stackEntry?.position ?? null,
       queued: Boolean(node.mergeQueueEntry) || Boolean(pr.queue?.active),
+      reviewers: reviewerCounts(node, pr.author),
     });
     pr.threads.mine = mine;
     pr.priority = reviewPriority(pr, now);
