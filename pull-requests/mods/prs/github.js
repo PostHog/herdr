@@ -408,7 +408,7 @@ async function teammates(teams) {
         const data = await graphql(TEAM_MEMBERS_QUERY, { org, slug });
         memberCache.set(team, (data.organization?.team?.members?.nodes ?? []).map((member) => member.login.toLowerCase()));
       } catch {
-        memberCache.set(team, []);
+        continue;
       }
     }
     for (const login of memberCache.get(team)) logins.add(login);
