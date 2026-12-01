@@ -160,7 +160,16 @@ export default class SpaceTree extends View {
     cx.notify();
   }
 
+  findLucide(cx) {
+    if (this.lucide) return;
+    cx.spawn(async (cx) => {
+      this.lucide = await readTextFile(`${appHome()}/${LUCIDE_DIR}/tags.json`).then(Boolean, () => false);
+      if (this.lucide) cx.notify();
+    });
+  }
+
   refresh(cx) {
+    this.findLucide(cx);
     if (this.busy) return;
     this.busy = true;
     cx.spawn(async (cx) => {
@@ -169,7 +178,6 @@ export default class SpaceTree extends View {
         await this.readGit();
         await this.findAvatars();
         await this.readWork();
-        if (!this.lucide) this.lucide = await readTextFile(`${appHome()}/${LUCIDE_DIR}/tags.json`).then(Boolean, () => false);
       } catch (e) {
         console.log(`space-tree: ${e}`);
       } finally {
