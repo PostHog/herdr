@@ -5,6 +5,8 @@ import { REVIEW_SESSIONS } from "./shared.js";
 
 const AI_TRIAGE = "squirrel.ai-triage";
 const AI_FEEDBACK = "squirrel.ai-triage-feedback";
+// When you last opened each PR's row: comments after that light its blue dot.
+const SEEN = "squirrel.seen";
 import { NAMES, VIEW, GITHUB, TRIAGED, REVIEW_PANES, VISITED, ROW, HEADER, COLS, MAX_ROWS, LINE, STALE_MS, CARD_W, CARD_H, GAP, now, settings, ago, order, newest } from "./shared.js";
 
 const LEAVE_MS = 550;
@@ -12,6 +14,9 @@ const LEAVE_MS = 550;
 // Stacked PRs: one based on another PR's branch. Each stack stays together, bottom first (the one to
 // review first), where its earliest member would sort. `all` is the whole queue, so a PR whose parent is
 // in the other list (done) still knows it.
+// Reviews' action columns: CC, then the DONE / WATCH (or SEEN) boxes.
+const CC_W = 24, TICK_W = 26;
+
 function stackOrder(list, all) {
   const byHead = new Map(all.filter((p) => p.head).map((p) => [`${p.repo}:${p.head}`, p]));
   const parentOf = (p) => { const q = p.stacked && byHead.get(`${p.repo}:${p.base}`); return q && q.url !== p.url ? q : null; };
@@ -192,6 +197,26 @@ export const reviewViews = {
     this.notes[p.url] = s;
   },
 
+  // The PR number with its author under it, in the author's nickname when there is one.
+  prCell(p, w, c, t) {
+    return v_flex().w(w).flex_none().min_w(0).child(c.link(p, w).line_height("13px"))
+      .child(div().id(`author-${p.url}`).w(w).truncate().text_size(10).line_height("12px").text_color(t.dim).tooltip(p.author).child(settings().nicknames?.[p.author] ?? p.author));
+  },
+
+  // Teammates who approved, or asked for changes, in one chip each; comments only show in the row's detail.
+  // Click a chip to open the newest of those reviews.
+  mateTags(p, c) {
+    const nick = (l) => settings().nicknames?.[l] ?? l;
+    return [["APPROVED", "✓", c.green, "approved"], ["CHANGES_REQUESTED", "✗", c.red, "asked for changes"]].flatMap(([state, mark, color, verb]) => {
+      const who = (p.mates ?? []).filter((m) => m.state === state);
+      if (!who.length) return [];
+      const last = who.reduce((a, b) => (Date.parse(b.at) > Date.parse(a.at) ? b : a));
+      return [div().id(`mate-${p.url}-${state}`).flex_none().cursor_pointer().tooltip(who.map((m) => `${m.who} ${verb} ${ago(Date.parse(m.at))} ago`).join("\n"))
+        .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(last.url); })
+        .child(c.tag(`${mark} ${who.map((m) => nick(m.who)).join(", ")}`, color, false))];
+    });
+  },
+
   aiTag(p, tag, key, c, t) {
     const care = tag.verdict === "needs", recheck = !tag.corrected && p.headSha && tag.sha !== p.headSha && tag.sha !== "merged";
     return div().id(`ai-${key}`).flex_none().cursor_pointer().when(recheck, (el) => el.opacity(0.55))
@@ -243,6 +268,7 @@ export const reviewViews = {
   reviewsView(t, gh) {
     const c = this.cells(t);
     const marks = shared(TRIAGED) ?? {}, aiTags = shared(AI_TRIAGE) ?? {};
+    const seen = shared(SEEN) ?? {}, visited = shared(VISITED) ?? {};
     // Drafts aren't asking for review yet; they show up once they're marked ready.
     const prs = (gh.prs ?? []).filter((p) => !p.draft);
     const back = new Map(prs.map((p) => [p.url + p.number, this.resurfaced(p, marks[p.url])]));
@@ -260,7 +286,7 @@ export const reviewViews = {
     const sorted = prs.slice().sort((a, b) => (this.reviewOrder.pos.get(a.url) ?? 1e9) - (this.reviewOrder.pos.get(b.url) ?? 1e9));
     const openStacks = stackOrder(sorted.filter((p) => !isDone(p)), prs), doneStacks = stackOrder(sorted.filter(isDone), prs);
     const open = openStacks.list, done = doneStacks.list, stackOf = (p) => openStacks.info.get(p.url) ?? doneStacks.info.get(p.url);
-    const prW = Math.ceil(Math.max(2 * 6.2, ...prs.map((p) => `#${p.number}`.length * 7.2))) + 6;
+    const prW = Math.max(84, Math.ceil(Math.max(2 * 6.2, ...prs.map((p) => `#${p.number}`.length * 7.2))) + 6);
     const sizeW = Math.ceil(Math.max(4 * 6.2, ...prs.map((p) => `+${p.additions} −${p.deletions}`.length * 6.4))) + 6;
     const watching = done.filter((p) => marks[p.url]?.watch).length;
     const rows = this.showTriaged ? [...open, ...done] : open;
@@ -268,7 +294,8 @@ export const reviewViews = {
 
     const row = (p) => {
       const key = p.url + p.number, expanded = Boolean(this.expanded[key]);
-      const triaged = isDone(p), again = back.get(key) ?? (p.rereview ? "new commits" : null);
+      // returned: a WATCH PR that came back (its box shows ↻); rereview: new commits since my review.
+      const triaged = isDone(p), returned = back.get(key), again = returned ?? (p.rereview ? "new commits" : null);
       const leaving = this.leaving[p.url];
       const mode = leaving ? leaving.mode : !triaged ? null : marks[p.url]?.watch ? "watch" : "done";
       // 0 → 1 while the row leaves: a short pause on the tick, then an eased fade and fold.
@@ -277,8 +304,10 @@ export const reviewViews = {
       const pane = this.reviewPane(p), starting = this.starting[p.url];
       const waited = now() - Date.parse(p.requestedAt);
       const stale = waited > STALE_MS && p.review !== "APPROVED" && !p.draft;
-      const dot = p.myReview === null ? div().size(7).rounded(4).bg(c.blue)
-        : p.myReview === "stale" ? div().size(7).rounded(4).border(1).border_color(c.blue) : div().size(7);
+      // New comments since my review, the last time I opened the row or the PR, or ticked it.
+      const mark = marks[p.url], seenAt = Math.max(seen[p.url] ?? 0, visited[p.url] ?? 0, typeof mark === "number" ? mark : mark?.at ?? 0);
+      const unread = p.newActivity > 0 && Date.parse(p.activity.at(-1)?.at ?? 0) > seenAt;
+      const dot = unread ? div().size(7).rounded(4).bg(c.blue) : div().size(7);
       const detail = expanded ? this.details(p, t, c) : null;
       content += (ROW + (detail?.height ?? 0)) * (1 - ease);
       return v_flex().when(Boolean(leaving), (el) => el.h((ROW + (detail?.height ?? 0)) * (1 - ease)).overflow_hidden().opacity(1 - ease))
@@ -288,34 +317,42 @@ export const reviewViews = {
           .when(triaged, (el) => el.opacity(0.45))
           .when(expanded, (el) => el.bg(t.surface))
           .hover((s) => s.bg(t.hover)).cursor_pointer()
-          .on_click((_e, cx) => { this.expanded[key] = !expanded; if (!p.mine) this.noteState(p); cx.notify(); })
+          .on_click((_e, cx) => {
+            this.expanded[key] = !expanded;
+            if (!expanded) setShared(SEEN, Object.fromEntries([...Object.entries(shared(SEEN) ?? {}).filter(([, at]) => at > Date.now() - 30 * 864e5), [p.url, Date.now()]]));
+            if (!p.mine) this.noteState(p);
+            cx.notify();
+          })
           .child(h_flex().w(22).flex_none().gap(3).items_center()
             .child(svg(`mods/squirrel-panel/${expanded ? "chevron-down" : "chevron-right"}.svg`).size(11).text_color(t.dim)).child(dot))
-          .child(c.review(p)).child(c.ci(p)).child(c.link(p, prW))
+          .child(c.review(p)).child(c.ci(p)).child(this.prCell(p, prW, c, t))
           .child(h_flex().flex_1().min_w(0).gap(5).items_center()
             .when(Boolean(stackOf(p)), (el) => el.child(this.stackTag(p, stackOf(p), c, t)))
             .when(p.mine, (el) => el.child(c.tag("@you", t.accent, true)))
-            .when(Boolean(again), (el) => el.child(c.tag(`↻ ${again}`, c.yellow, false)))
+            .when(Boolean(again) && !returned, (el) => el.child(c.tag(`↻ ${again}`, c.yellow, false)))
             .when(p.mentioned, (el) => el.child(c.tag("mentioned", t.accent, false)))
             .when(!p.mine && Boolean(aiTags[p.url]), (el) => el.child(this.aiTag(p, aiTags[p.url], key, c, t)))
+            .children(this.mateTags(p, c))
             .child(div().id(`title-r0-${p.url}`).tooltip(p.title).flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).when(p.myReview === null, (el) => el.font_semibold()).child(p.title)))
-          .child(c.cell(110, p.author, t.muted))
-          .child(div().w(52).flex_none().text_size(11).when(stale, (el) => el.font_semibold()).text_color(stale ? c.red : t.dim).child(ago(Date.parse(p.requestedAt))))
-          .child(c.cell(36, ago(Date.parse(p.updated))))
-          .child(c.cell(52, p.newActivity ? `${p.newActivity} new` : "", t.accent))
+          .child(v_flex().w(52).flex_none()
+            .child(div().text_size(11).line_height("13px").when(stale, (el) => el.font_semibold()).text_color(stale ? c.red : t.dim).child(ago(Date.parse(p.requestedAt))))
+            .child(div().font_family("Helvetica Neue").italic().text_size(10).line_height("12px").text_color(t.dim).opacity(0.7).child(`upd ${ago(Date.parse(p.updated))}`)))
           .child(c.size(p, sizeW))
           .child(this.iconButton(`review-${key}`, "mods/squirrel-panel/open-pane.svg", (_e, cx) => this.review(p, cx), t,
-            { spin: starting, color: pane ? t.accent : t.muted }))
-          .child(this.checkbox(`done-${key}`, mode === "done", (cx) => this.triage(p, mode === "done" ? null : "done", open, cx), t, "Done: hide it for good"))
-          .child(this.checkbox(`watch-${key}`, mode === "watch", (cx) => this.triage(p, mode === "watch" ? null : "watch", open, cx), t,
-            "Watch: hide it until new commits, a new comment or you're asked again")))
+            { spin: starting, color: pane ? t.accent : t.muted, w: CC_W }))
+          .child(this.emojiToggle(`done-${key}`, "✅", mode === "done", (cx) => this.triage(p, mode === "done" ? null : "done", open, cx), t,
+            mode === "done" ? "Done. Click to bring it back" : "Done: hide it for good", null, TICK_W))
+          .child(this.emojiToggle(`watch-${key}`, "👀", mode === "watch", (cx) => this.triage(p, mode === "watch" ? null : "watch", open, cx), t,
+            returned ? `Back from Watch: ${returned}. Click to watch it again`
+              : mode === "watch" ? "Watching. Click to stop" : "Watch: hide it until new commits, a new comment or you're asked again",
+            returned ? c.yellow : null, TICK_W)))
         .when(Boolean(detail), (el) => el.child(detail.el));
     };
 
     const columns = h_flex().flex_none().h(COLS).px(10).gap(8).items_center().border_b(1).border_color(t.border)
       .child(c.head(22, "")).child(c.head(116, "STATUS")).child(c.head(70, "CI")).child(c.head(prW, "PR")).child(c.headFlex("TITLE"))
-      .child(c.head(110, "AUTHOR")).child(c.head(52, "WAITING")).child(c.head(36, "UPD")).child(c.head(52, "ACTIVITY"))
-      .child(c.head(sizeW, "SIZE")).child(c.head(28, "CC", true)).child(c.head(44, "DONE", true)).child(c.head(44, "WATCH", true));
+      .child(c.head(52, "WAITING"))
+      .child(c.head(sizeW, "SIZE")).child(c.head(CC_W, "CC", true)).child(c.head(TICK_W, "✅", true)).child(c.head(TICK_W, "👀", true));
 
     // Merged without my review though I was asked by name, or a team request tagged likely mine. Shown only while one is unchecked.
     // Newest merge first. Ones a teammate approved or the AI called not important are dimmed.
@@ -353,25 +390,23 @@ export const reviewViews = {
           .on_click((_e, cx) => { this.expanded[key] = !expanded; this.noteState(p); cx.notify(); })
           .child(h_flex().w(22).flex_none().items_center()
             .child(svg(`mods/squirrel-panel/${expanded ? "chevron-down" : "chevron-right"}.svg`).size(11).text_color(t.dim)))
-          .child(c.chip(116, "Merged", c.green)).child(div().w(70).flex_none()).child(c.link(p, prW))
+          .child(c.chip(116, "Merged", c.green)).child(div().w(70).flex_none()).child(this.prCell(p, prW, c, t))
           .child(h_flex().flex_1().min_w(0).gap(5).items_center()
             .when(Boolean(aiTags[p.url]), (el) => el.child(this.aiTag(p, aiTags[p.url], key, c, t)))
             .when(Boolean(p.coveredBy?.length), (el) => el.child(c.tag(`✓ ${p.coveredBy.map((l) => settings().nicknames?.[l] ?? l).join(", ")}`, c.green, false)))
             .child(div().id(`title-r1-${p.url}`).tooltip(p.title).flex_1().min_w(0).truncate().text_size(12.5).text_color(rank(p) ? t.muted : t.foreground).child(p.title)))
-          .child(c.cell(110, p.author, t.muted))
           .child(c.cell(52, ago(Date.parse(p.mergedAt)), c.green))
-          .child(div().w(36).flex_none()).child(div().w(52).flex_none())
           .child(c.size(p, sizeW))
           .child(this.iconButton(`review-skipped-${p.url}`, "mods/squirrel-panel/open-pane.svg", (_e, cx) => this.review(p, cx), t,
-            { spin: this.starting[p.url], color: this.reviewPane(p) ? t.accent : t.muted }))
-          .child(this.checkbox(`seen-${p.url}`, Boolean(leaving), (cx) => this.triage(p, "done", [], cx), t, "Seen: hide it"))
-          .child(div().w(44).flex_none()))
+            { spin: this.starting[p.url], color: this.reviewPane(p) ? t.accent : t.muted, w: CC_W }))
+          .child(this.emojiToggle(`seen-${p.url}`, "✅", Boolean(leaving), (cx) => this.triage(p, "done", [], cx), t, "Seen: hide it", null, TICK_W))
+          .child(div().w(TICK_W).flex_none()))
         .when(Boolean(detail), (el) => el.child(detail.el));
     };
     const skippedHeader = h_flex().flex_none().h(COLS).px(6).gap(8).items_center().border_b(1).border_color(t.border)
       .child(c.head(22, "")).child(c.head(116, "STATUS")).child(c.head(70, "")).child(c.head(prW, "PR")).child(c.headFlex("MERGED WITHOUT YOUR REVIEW"))
-      .child(c.head(110, "AUTHOR")).child(c.head(52, "MERGED")).child(c.head(36, "")).child(c.head(52, ""))
-      .child(c.head(sizeW, "SIZE")).child(c.head(28, "CC", true)).child(c.head(44, "SEEN", true)).child(c.head(44, ""));
+      .child(c.head(52, "MERGED"))
+      .child(c.head(sizeW, "SIZE")).child(c.head(CC_W, "CC", true)).child(c.head(TICK_W, "✅", true)).child(c.head(TICK_W, ""));
 
     const body = v_flex().px(4).py(2)
       .when(Boolean(gh.at) && open.length === 0, (el) => el.child(div().px(8).h(ROW).flex().items_center().text_size(12).text_color(t.dim).child("Nothing waiting on you")))

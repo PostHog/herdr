@@ -20,6 +20,7 @@ export const tableParts = {
     const review = (p) => p.draft ? chip(116, "Draft", t.dim)
       : p.review === "APPROVED" ? chip(116, "Approved", green)
       : p.review === "CHANGES_REQUESTED" ? chip(116, "Changes requested", red)
+      : p.needsUs ? chip(116, "Blocked on us", red)
       : chip(116, "Needs review", yellow);
     const size = (p, w = 92) => h_flex().w(w).flex_none().gap(4).text_size(11)
       .child(div().text_color(green).child(`+${p.additions}`)).child(div().text_color(red).child(`−${p.deletions}`));
@@ -44,13 +45,26 @@ export const tableParts = {
       .child(opts.spin ? svg("mods/workspace-chrome/spinner.svg").size(12).spin(900) : svg(icon).size(opts.size ?? 13));
   },
 
-  checkbox(id, on, onClick, t, tip) {
-    return h_flex().id(id).w(44).flex_none().h(20).justify_center().items_center().tooltip(tip)
+  // A toggle drawn as its emoji: faint until it's on. `back` (a colour) rings it when a ticked PR came back.
+  emojiToggle(id, emoji, on, onClick, t, tip, back, w = 26) {
+    return h_flex().id(id).w(w).flex_none().h(20).justify_center().items_center().tooltip(tip).cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
+      .child(div().size(20).rounded(5).flex().items_center().justify_center().text_size(12)
+        .when(Boolean(back), (el) => el.border(1).border_color(back))
+        .opacity(on || back ? 1 : 0.2).hover((s) => s.opacity(on || back ? 1 : 0.6))
+        .child(emoji));
+  },
+
+  // `back`: a colour for a box that was ticked and came back, drawn with ↻ in it.
+  checkbox(id, on, onClick, t, tip, back, w = 44) {
+    return h_flex().id(id).w(w).flex_none().h(20).justify_center().items_center().tooltip(tip)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
       .child(div().size(14).rounded(3).border(1).flex().items_center().justify_center()
-        .border_color(on ? t.accent : t.input ?? t.border).bg(on ? t.accent : t.chrome)
+        .border_color(on ? t.accent : back ?? t.input ?? t.border).bg(on ? t.accent : t.chrome)
         .hover((s) => s.border_color(t.accent))
-        .when(on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(11).text_color(t.accent_foreground))));
+        .when(on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(11).text_color(t.accent_foreground)))
+        .when(!on && Boolean(back), (el) => el.child(div().text_size(10).font_semibold().text_color(back).child("↻"))));
   },
 };

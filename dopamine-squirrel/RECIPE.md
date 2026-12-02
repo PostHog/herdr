@@ -42,14 +42,15 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 ### Reviews (`mods/squirrel-panel/reviews.js`)
 
 - Every open PR where you or one of your teams is a requested reviewer, newest first, PRs that ask for you by name on top (`@you` tag and an accent edge).
-- Columns: review status, CI, PR link (turns purple once clicked), title with tags, author, WAITING (red after 48 h), last update, new comments since your last review, size.
+- Columns: review status, CI, PR link (turns purple once clicked) with the author under it, title with tags (the AI tag, one chip for teammates who approved and one for those who asked for changes), WAITING (red after 48 h) with the last update under it, size, CC, ✅, 👀.
+- A teammate's review clears your team's request on GitHub. Reviews keeps an AI-tagged team PR after that, until you approve it, tick it off or it closes; `mods/squirrel-topbar/github.js` (`keepTeammateReviewed`) finds them from the tags.
 - Blue dot: you haven't reviewed it. Ring: new commits since your review. `mentioned`: someone @-mentioned you.
 - Click a row (not the link) to unfold who it waits on and the last few human comments.
 - **CC**: opens a pane below running Claude (Opus 5.5, high effort) with your review skills on that PR: a deep review, answered short, with a **Bugs** line for verified findings. A second click jumps to that pane. If you closed that pane, the click resumes the same conversation (`claude --resume`), so a PR that comes back picks up where you left off.
-- **DONE**: hide it for good. **WATCH**: hide it until new commits, a new comment or a new request, then it comes back on top with an amber `↻` tag. The row shows the tick, then fades out. Ticking the last one plays confetti (`mods/squirrel-confetti/`).
+- **✅ (done)**: hide it for good. **👀 (watch)**: hide it until new commits, a new comment or a new request, then it comes back with an amber edge and an amber ring around its 👀. Both are drawn faint until ticked. The row shows the tick, then fades out. Ticking the last one plays confetti (`mods/squirrel-confetti/`).
 - At most 10 rows show; the rest scroll under a sticky header.
 - **Stacks**: a PR based on another PR's branch sits right under it, indented, with `stack 2/3`. The stack sorts where its highest-ranked PR would. A PR stacked on one that isn't in your queue shows `on #N`, which opens that PR. Branches come from the same GitHub query; the parent's number is one extra lookup.
-- **Merged without your review**: below the open PRs, PRs from the last week that asked for you by name and merged before you reviewed. Team requests don't count. Click a row to see who asked and who reviewed instead; **SEEN** hides it. The section shows only while one is unchecked.
+- **Merged without your review**: below the open PRs, PRs from the last week that asked for you by name and merged before you reviewed. Team requests don't count. Click a row to see who asked and who reviewed instead; its ✅ hides it. The section shows only while one is unchecked.
 
 ### My PRs (`mods/squirrel-panel/my-prs.js`)
 
@@ -104,7 +105,7 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 - `reviewSkill`, `deepReviewSkill`, `standupSkill`: project skills the CC and standup buttons ask Claude to load from the PostHog MCP. CC on Reviews loads the first two: the deep one finds bugs, the other shapes the answer. CC on My PRs loads the deep one.
 - `standupCommand`: how the standup pane starts Claude. Defaults to `["claude"]`; the example uses a second Claude subscription.
 - `posthogCheckout`: where `trunk` runs. Uses that checkout's flox `trunk` when there is one, else `trunk` on your PATH.
-- `nicknames`: short names for GitHub logins on the teammate-approved chips, e.g. `{"octocat": "cat"}`.
+- `nicknames`: short names for GitHub logins on the teammate chips and under PR numbers, e.g. `{"octocat": "cat"}`.
 - `claudeProfiles`: the Claude subscriptions the plan limits strip reads, by config folder. Defaults to `~/.claude`, named "claude". The first `/usage` read in a profile trusts the empty folder `~/.config/herdr-app/data/squirrel/usage` for it.
 
 ## Claude status
@@ -121,6 +122,6 @@ Context % and session cost come from Claude Code's statusline input, and so do l
 
 ## For agents changing this
 
-- Shared state keys: `squirrel.github` (PR lists, written by the top bar), `squirrel.triaged`, `squirrel.visited`, `squirrel.view`, `squirrel.pane-names`, `squirrel.review-panes`, `squirrel.review-sessions`, `squirrel.standup-pane`, `squirrel.settings`, `squirrel.ai-triage`, `squirrel.ai-triage-feedback`.
+- Shared state keys: `squirrel.github` (PR lists, written by the top bar), `squirrel.triaged`, `squirrel.visited`, `squirrel.view`, `squirrel.pane-names`, `squirrel.review-panes`, `squirrel.review-sessions`, `squirrel.standup-pane`, `squirrel.settings`, `squirrel.ai-triage`, `squirrel.ai-triage-feedback`, `squirrel.seen` (when you last opened each Reviews row, for the blue dot).
 - The top bar owns fetching. The panel only reads `squirrel.github`, so a different fetcher can feed it.
 - Panel views are mixins on one `View`: `agents.js`, `reviews.js`, `my-prs.js`, with `table.js` for the shared cells and `shared.js` for constants.
