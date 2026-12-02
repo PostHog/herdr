@@ -458,7 +458,7 @@ export default class Prs extends View {
     cx.spawn(async (cx) => {
       try {
         await Promise.all([loadStore(), loadConfig()]);
-        this.mine = await fetchMyPrs(repos(), store().watched, config().trunk?.repo ?? null, this.trunk);
+        this.mine = await fetchMyPrs(repos(), store().watched, config().trunk?.repo ?? null, this.trunk, this.mine?.prs);
         this.mineFailures = 0;
         this.mineError = null;
         setShared("prs.cache.mine", this.mine);
@@ -694,7 +694,7 @@ export default class Prs extends View {
     cx.spawn(async (cx) => {
       try {
         await loadConfig();
-        this.reviews = await fetchReviews(repos(), this.trunk);
+        this.reviews = await fetchReviews(repos(), this.trunk, this.reviews);
         this.reviewsFailures = 0;
         this.reviewsError = null;
         setShared("prs.cache.reviews", this.reviews);
