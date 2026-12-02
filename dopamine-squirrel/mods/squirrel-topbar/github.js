@@ -9,17 +9,16 @@ const mergedDays = () => squirrelSettings().mergedDays;
 const clip = (s, n) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
 const mergedSince = () => new Date(Date.now() - mergedDays() * 864e5).toISOString().slice(0, 10);
 
-// My teams' names and my teammates' logins, in the orgs the PRs come from, refreshed daily.
+// My teams' names and my teammates' logins, in the orgs the PRs come from. GitHub is asked once a day for
+// every org, so callers asking about different orgs share the answer.
 let teamCache = null;
 async function myTeams(me, orgs) {
-  const key = [...orgs].sort().join(",");
-  if (teamCache?.key === key && Date.now() - teamCache.at < 864e5) return teamCache;
-  const d = await ghGraphql(`query { viewer { organizations(first: 20) { nodes { login teams(first: 20, userLogins: ["${me}"]) { nodes { name members(first: 100) { nodes { login } } } } } } } }`).catch(() => null);
-  if (!d) return teamCache ?? { names: new Set(), mates: new Set() };
-  const teams = d.viewer.organizations.nodes.filter((o) => orgs.has(o.login)).flatMap((o) => o.teams.nodes);
-  teamCache = { key, at: Date.now(), names: new Set(teams.map((t) => t.name)),
-    mates: new Set(teams.flatMap((t) => t.members.nodes.map((m) => m.login)).filter((l) => l !== me)) };
-  return teamCache;
+  if (!teamCache || Date.now() - teamCache.at > 864e5) {
+    const d = await ghGraphql(`query { viewer { organizations(first: 20) { nodes { login teams(first: 20, userLogins: ["${me}"]) { nodes { name members(first: 100) { nodes { login } } } } } } } }`).catch(() => null);
+    if (d) teamCache = { at: Date.now(), orgs: d.viewer.organizations.nodes };
+  }
+  const teams = (teamCache?.orgs ?? []).filter((o) => orgs.has(o.login)).flatMap((o) => o.teams.nodes);
+  return { names: new Set(teams.map((t) => t.name)), mates: new Set(teams.flatMap((t) => t.members.nodes.map((m) => m.login)).filter((l) => l !== me)) };
 }
 
 // PRs waiting on my review (directly or through a team), fetched every 5 minutes into
@@ -32,7 +31,7 @@ const PR_FIELDS = `number title url isDraft createdAt updatedAt additions deleti
       comments(last: 30) { nodes { author { __typename login } createdAt bodyText url } }
       timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Team { name } } } } }
       reviewThreads(first: 100) { nodes { isResolved } }
-      reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } } } }`;
+      reviewRequests(first: 30) { nodes { asCodeOwner requestedReviewer { __typename ... on User { login } ... on Team { name } } } }`;
 // Three small queries instead of one big one: the combined query took ~10s, GitHub's GraphQL limit, and failed with 502s.
 // What My PRs reads for each PR: the shared fields, Trunk's sticky comment and unresolved threads.
 const MINE_FIELDS = () => `${PR_FIELDS} trunk: comments(first: 10) { nodes { author { login } body updatedAt } }
@@ -140,6 +139,13 @@ function toPr(n, me, notes) {
     ...reviews.filter((r) => r.bodyText).map((r) => ({ bot: r.author.__typename === "Bot", who: r.author.login, at: r.submittedAt, text: r.bodyText, url: r.url, state: r.state })),
   ].filter((a) => !a.bot && a.who !== me).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const note = notes.get(`${n.repository.nameWithOwner}#${n.number}`);
+  // Each person's latest say, other than the author and me. An approval or change request stands over later
+  // comments, as on GitHub; a dismissed review counts as a comment.
+  const said = new Map();
+  [...n.comments.nodes.map((c) => ({ who: c.author?.login, bot: c.author?.__typename === "Bot", state: "COMMENTED", at: c.createdAt, url: c.url })),
+    ...reviews.map((r) => ({ who: r.author.login, bot: r.author.__typename === "Bot", state: r.state === "DISMISSED" ? "COMMENTED" : r.state, at: r.submittedAt, url: r.url }))]
+    .filter((x) => x.who && !x.bot && x.who !== me && x.who !== n.author?.login).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    .forEach((x) => { const was = said.get(x.who); if (!was || x.state !== "COMMENTED" || was.state === "COMMENTED") said.set(x.who, x); });
   const mineAt = (s) => (n.author?.login === me && s ? Date.parse(s) : 0);
   // On my own PRs, anything before my last push, comment, reply or view on GitHub is already seen.
   const since = Math.max(myLast ? Date.parse(myLast.submittedAt) : Date.parse(requestedAt), mineAt(head?.committedDate), mineAt(note?.readAt),
@@ -155,6 +161,9 @@ function toPr(n, me, notes) {
     activity: activity.slice(-4).map((a) => ({ ...a, text: clip(a.text.replace(/\s+/g, " "), 200), mentionsMe: a.text.includes(`@${me}`) })),
     newActivity: activity.filter((a) => Date.parse(a.at) > since).length,
     mentioned: activity.some((a) => a.text.includes(`@${me}`)),
+    said: [...said.values()].map(({ who, state, at, url }) => ({ who, state, at, url })),
+    // Still waiting on these as code owners: GitHub won't merge it until one of each approves.
+    owners: n.reviewRequests.nodes.filter((x) => x.asCodeOwner && x.requestedReviewer).map((x) => x.requestedReviewer.login ?? x.requestedReviewer.name),
     notification: note?.unread ? { reason: note.reason, unread: true } : null,
     number: n.number, title: n.title, url: n.url, draft: n.isDraft, repo: n.repository.nameWithOwner,
     // Stacked PRs: based on another PR's branch rather than the repo's default branch.
@@ -239,6 +248,51 @@ async function findStackParents(prs) {
   });
 }
 
+// Teammate reviews before these times don't bring a PR back, so the backlog from before this rule stays gone:
+// for You care PRs, the start of the day it shipped; for Not important ones, the moment they were added to it.
+const TEAMMATE_SINCE = { needs: Date.parse("2026-12-02T00:00:00-05:00"), skip: Date.parse("2026-12-02T13:35:00Z") };
+const closedUrls = new Set();
+let lastKept = new Map();
+
+// A teammate's review drops my team's request, so GitHub stops listing the PR for me. A team PR the AI tagged
+// stays, with the teammate's chip, until I approve it, tick it off, or it closes.
+async function keepTeammateReviewed(prs, me, notes, teams) {
+  const have = new Set(prs.map((p) => p.url));
+  const tags = shared(AI_TRIAGE) ?? {};
+  const urls = Object.entries(tags).filter(([url, t]) => t.sha !== "merged" && !have.has(url) && !closedUrls.has(url)).map(([url]) => url);
+  const keep = [];
+  for (let i = 0; i < urls.length; i += 50) {
+    const part = urls.slice(i, i + 50);
+    const light = await ghGraphql(`query { ${part.map((u, j) => `p${j}: resource(url: ${JSON.stringify(u)}) { ... on PullRequest { state author { login }
+      reviews(last: 50) { nodes { author { login } state submittedAt } } } }`).join("\n")} }`).catch(() => null);
+    if (!light) { keep.push(...part.filter((u) => lastKept.has(u))); continue; }
+    part.forEach((u, j) => {
+      const n = light[`p${j}`];
+      if (n && n.state !== "OPEN") closedUrls.add(u);
+      if (n?.state === "OPEN" && n.author?.login !== me && n.reviews.nodes.some((r) => teams.mates.has(r.author?.login)
+        && r.state !== "PENDING" && Date.parse(r.submittedAt) >= (TEAMMATE_SINCE[tags[u].verdict] ?? Infinity))) keep.push(u);
+    });
+  }
+  const kept = new Map();
+  if (!keep.length) { lastKept = kept; return; }
+  const full = await ghGraphql(`query { ${keep.map((u, i) => `p${i}: resource(url: ${JSON.stringify(u)}) { ... on PullRequest { ${PR_FIELDS} } }`).join("\n")} }`).catch(() => null);
+  if (!full) {
+    for (const u of keep) if (lastKept.has(u)) kept.set(u, lastKept.get(u));
+    prs.push(...kept.values());
+    lastKept = kept;
+    return;
+  }
+  keep.forEach((u, i) => {
+    const n = full[`p${i}`];
+    const asks = (n?.timelineItems.nodes ?? []).filter((e) => teams.names.has(e.requestedReviewer?.name));
+    if (!asks.length) return;
+    const p = toPr(n, me, notes);
+    if (!p.approvedByMe) kept.set(u, { ...p, rereview: p.myReview === "stale", requestedAt: asks.at(-1).createdAt });
+  });
+  prs.push(...kept.values());
+  lastKept = kept;
+}
+
 async function fetchGhOnce() {
   const prev = shared("squirrel.github") ?? {};
   setShared("squirrel.github", { ...prev, loading: true });
@@ -273,6 +327,17 @@ async function fetchGhOnce() {
       const p = toPr(n, me, notes);
       if (p.approvedByMe) continue;
       next.prs.push({ ...p, mine: asks.some((e) => e.requestedReviewer?.login === me), rereview: p.myReview === "stale", requestedAt: asks.at(-1).createdAt });
+    }
+  }
+  if (next.prs && reviews.status === "fulfilled") {
+    const me = reviews.value.viewer.login;
+    const orgs = new Set([...next.prs.map((p) => p.repo.split("/")[0]), ...Object.keys(shared(AI_TRIAGE) ?? {}).map((u) => new URL(u).pathname.split("/")[1])]);
+    const teams = await myTeams(me, orgs);
+    await keepTeammateReviewed(next.prs, me, notes, teams);
+    // Teammates who approved, asked for changes or commented, for the chips in Reviews.
+    for (const p of next.prs) {
+      p.mates = p.said.filter((x) => teams.mates.has(x.who));
+      p.needsUs = p.owners.some((o) => o === me || teams.names.has(o));
     }
   }
   if (next.prs) await findStackParents(next.prs);

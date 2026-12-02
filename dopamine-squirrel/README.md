@@ -36,9 +36,11 @@ Your PostHog devboxes: running or stopped, when each auto-stops, which folder is
 
 ![Reviews](screenshots/reviews.png)
 
-PRs waiting on you. **DONE** hides one for good, **WATCH** hides it until it changes. **CC** opens Claude on the PR for a deep review with a short answer: what it does, what it means for you, and any bugs it checked against the code. A second click resumes your last review of it. Clear the queue for confetti.
+PRs waiting on you. ✅ hides one for good, 👀 hides it until it changes; both stay faint until you click them, and a watched PR that comes back gets an amber ring around its 👀. **CC** opens Claude on the PR for a deep review with a short answer: what it does, what it means for you, and any bugs it checked against the code. A second click resumes your last review of it. Clear the queue for confetti.
 
-A PR that asked you or your team stays here after you comment or request changes, until you approve it. It gets `↻ new commits` when the author pushes after your review.
+A PR that asked you or your team stays here after you comment or request changes, until you approve it. It gets `↻ new commits` when the author pushes after your review. A team PR also stays after a teammate reviews it, until you approve it, tick it off or it closes.
+
+Each row shows the author under the PR number and when it was last updated under the waiting time. A blue dot means comments you haven't seen: newer than your review, and newer than the last time you opened the row or the PR. **✓ sam** means a teammate approved, **✗ sam** that one asked for changes; click it to open that review. **Blocked on us** means GitHub won't merge it until you or your team approve as code owners.
 
 Stacked PRs stay together in Reviews, bottom of the stack first, children indented with **stack 2/3**. A PR stacked on one that isn't in your queue shows **on #N**; click it to open that PR, which comes first.
 
@@ -112,5 +114,6 @@ What changes colour, since screenshots can't show it:
 - Status chips: green when approved or passing, yellow when waiting or running, red when failing or changes are requested.
 - Context % and plan limit bars: green, yellow from 50%, red from 80%.
 - WAITING turns red after 48 hours. Clicked PR links turn purple.
-- A WATCH PR that comes back gets an amber edge and a `↻` tag.
+- A watched PR that comes back gets an amber edge and an amber ring around its 👀.
+- Teammate chips: green ✓ approved, red ✗ asked for changes.
 - Remove turns red while waiting for its confirming click.
