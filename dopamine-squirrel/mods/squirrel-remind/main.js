@@ -3,11 +3,11 @@
 // editable, before anything is saved. "Use this conversation" lets it pick the one or two lines the
 // reminder refers to out of the pane you were in. Props: { transcript, title }.
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { props, closeOverlay, theme, shared, setShared, run } from "herdr";
 import { lensLayer, tint } from "./lens.js";
 
-const W = 560, H = 330;
+const W = 560, H = 430;
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -28,8 +28,9 @@ export default class SquirrelRemind extends View {
     this.input.on("submit", () => this.read());
     this.task = InputState.new({});
     this.task.on("submit", () => this.save());
-    this.context = InputState.new({});
-    this.context.on("submit", () => this.save());
+    // Several lines (links, paths, decisions), so a textarea: a single-line input drops the line breaks.
+    this.context = TextareaState.new({ rows: 4 });
+    this.context.set_auto_grow(2, 7);
     this.input.focus();
     cx.timer.after(300, () => this.input.focus());
     this.handle = cx.focus_handle();
@@ -94,7 +95,7 @@ export default class SquirrelRemind extends View {
     const check = r && v_flex().gap(8)
       .child(label("When")).child(div().text_size(13).font_medium().text_color(t.foreground).child(when(r.at)))
       .child(label("Task")).child(field(this.task))
-      .child(label("Context")).child(field(this.context))
+      .child(label("Context")).child(Textarea.new(this.context).px(10).py(6).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground))
       .child(h_flex().gap(6).items_center().child(div().text_size(11).text_color(t.dim).child("Starts"))
         .child(div().px(6).rounded(4).border_1().border_color(tint(0.6, Date.now() / 1000 * 0.18, 0.4)).text_size(10.5)
           .text_color(tint(0.6, Date.now() / 1000 * 0.18, 0.9, 0.2)).child(`${MODELS[r.model] ?? r.model} · ${r.effort}`)))

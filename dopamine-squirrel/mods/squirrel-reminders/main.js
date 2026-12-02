@@ -54,11 +54,11 @@ export default class SquirrelReminders extends View {
     const lt = Date.now() / 1000 * 0.18;
     let n = 0;
     const thread = () => lensThread(40 + n * 31, n++, lt, W);
-    const row = (r, actions) => v_flex().id(`r-${r.id}`).px(8).py(7).gap(3).rounded(6).hover((s) => s.bg("#ffffff08"))
+    const row = (r, actions) => v_flex().id(`r-${r.id}`).px(8).py(7).gap(3)
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(r.status === "due" || r.status === "upcoming" ? t.foreground : t.muted).child(r.task))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(r.status === "dismissed" ? "dismissed" : r.status === "started" ? "started" : when(r.at))))
-      .when(Boolean(r.context), (el) => el.child(div().text_size(11).text_color(t.dim).child(r.context)))
+      .when(Boolean(r.context), (el) => el.child(v_flex().gap(1).text_size(11).text_color(t.dim).children(r.context.split("\n").filter((l) => l.trim()).map((l) => div().child(l)))))
       .when(Boolean(actions), (el) => el.child(h_flex().gap(5).pt(2).children(actions)))
       .when(this.snoozing === r.id, (el) => el.child(h_flex().gap(5).pt(2)
         .children(SNOOZE.map(([label, at]) => small(`sz-${r.id}-${label}`, label, (cx) => { this.snoozing = null; this.act(r.id, "snooze", at()); cx.notify(); })))));

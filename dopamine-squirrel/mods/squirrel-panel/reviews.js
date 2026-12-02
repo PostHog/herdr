@@ -9,6 +9,45 @@ import { NAMES, VIEW, GITHUB, TRIAGED, REVIEW_PANES, VISITED, ROW, HEADER, COLS,
 
 const LEAVE_MS = 550;
 
+// Stacked PRs: one based on another PR's branch. Each stack stays together, bottom first (the one to
+// review first), where its earliest member would sort. `all` is the whole queue, so a PR whose parent is
+// in the other list (done) still knows it.
+function stackOrder(list, all) {
+  const byHead = new Map(all.filter((p) => p.head).map((p) => [`${p.repo}:${p.head}`, p]));
+  const parentOf = (p) => { const q = p.stacked && byHead.get(`${p.repo}:${p.base}`); return q && q.url !== p.url ? q : null; };
+  const inList = new Set(list.map((p) => p.url)), children = new Map();
+  for (const p of list) {
+    const q = parentOf(p);
+    if (q && inList.has(q.url)) children.set(q.url, [...(children.get(q.url) ?? []), p]);
+  }
+  const rootOf = (p) => {
+    for (const seen = new Set([p.url]); ;) {
+      const q = parentOf(p);
+      if (!q || !inList.has(q.url) || seen.has(q.url)) return p;
+      seen.add(q.url);
+      p = q;
+    }
+  };
+  const ordered = [], info = new Map(), placed = new Set();
+  for (const p of list) {
+    const group = [];
+    const walk = (x, depth) => {
+      if (placed.has(x.url)) return;
+      placed.add(x.url);
+      group.push({ p: x, depth });
+      for (const child of children.get(x.url) ?? []) walk(child, depth + 1);
+    };
+    walk(rootOf(p), 0);
+    group.forEach(({ p: x, depth }, i) => {
+      ordered.push(x);
+      const q = parentOf(x), outside = q && !inList.has(q.url) ? { number: q.number, url: q.url } : null;
+      const off = !q && x.stackParent?.state === "OPEN" ? x.stackParent : null;
+      if (group.length > 1 || outside || off) info.set(x.url, { index: i + 1, size: group.length, depth, first: group[0].p.number, on: outside ?? off });
+    });
+  }
+  return { list: ordered, info };
+}
+
 // Reviews: PRs waiting on my review, triage (DONE / WATCH), the Claude review button and confetti.
 export const reviewViews = {
   reviewPane(pr) {
@@ -41,7 +80,12 @@ export const reviewViews = {
     cx.notify();
     const before = new Set(panes().map((p) => p.pane));
     const skill = settings().reviewSkill, past = (shared(REVIEW_SESSIONS) ?? {})[pr.url];
-    const prompt = ownPrompt ?? `Load my ${skill} skill from the PostHog MCP (learn project:${skill}) and use it on ${pr.url}. `
+    // Someone else's PR: the deep review skill finds the bugs, the explaining skill shapes what you read.
+    const deep = settings().deepReviewSkill ?? "reviewing-code-deeply";
+    const prompt = ownPrompt ?? `Load my ${skill} and ${deep} skills from the PostHog MCP (learn project:${skill}, then learn project:${deep}) and use them on ${pr.url}. `
+      + `Do ${deep} steps 1-4 as a reviewer, not the author: don't fix, commit, push or post anything. `
+      + `Reply in the ${skill} shape, with "**Bugs:**" in place of "Worth checking": each verified finding on one line, saying what breaks, for whom, `
+      + "and whether this PR introduced it, made it worse or it was already there. If you found none, write \"No bugs found in what I checked.\" "
       + "Check every claim against the code before you state it; if you haven't checked something, say so or leave it out. "
       + "Label opinion as opinion. Be clear, concise and direct: answer first, no filler, no recap, no pedantry.";
     const argv = past?.sessionId
@@ -97,6 +141,18 @@ export const reviewViews = {
       run("mod.open", { name: "squirrel-confetti" });
   },
 
+  // A stack member: indented under its parent, "stack 2/3", and "on #N" when the PR it's based on isn't
+  // in this list (click to open it: that one is reviewed first).
+  stackTag(p, s, c, t) {
+    return h_flex().flex_none().gap(4).items_center()
+      .when(s.depth > 0, (el) => el.child(div().flex_none().w((s.depth - 1) * 10)).child(div().flex_none().text_size(11).text_color(t.dim).child("↳")))
+      .when(s.size > 1, (el) => el.child(div().id(`stack-${p.url}`).tooltip(s.index === 1 ? "Bottom of a stack: review this one first" : `Stacked on the PR above. Review #${s.first} first.`)
+        .child(c.tag(`stack ${s.index}/${s.size}`, t.ansi5, false))))
+      .when(Boolean(s.on), (el) => el.child(div().id(`stack-on-${p.url}`).cursor_pointer().tooltip(`Stacked on #${s.on.number}, which isn't in this list. Review that one first.`)
+        .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(s.on.url); })
+        .child(c.tag(`on #${s.on.number}`, t.ansi5, false))));
+  },
+
   // Clicking an AI tag flips it to your call; clicking again hands the call back to the AI. A flip or a
   // note becomes an example for the next tags.
   correctTag(p) {
@@ -118,7 +174,7 @@ export const reviewViews = {
     const feedback = (shared(AI_FEEDBACK) ?? []).filter((f) => f.url !== p.url);
     if (tag.corrected || tag.note) feedback.push({ url: p.url, title: p.title, verdict: tag.verdict,
       aiVerdict: tag.corrected ? tag.aiVerdict : tag.verdict, aiReason: tag.corrected ? tag.aiReason : tag.reason, note: tag.note || undefined, at: Date.now() });
-    setShared(AI_FEEDBACK, feedback.slice(-200));
+    setShared(AI_FEEDBACK, feedback);
   },
 
   // InputState can't be made during render, so the click that shows the note box makes it.
@@ -187,7 +243,8 @@ export const reviewViews = {
   reviewsView(t, gh) {
     const c = this.cells(t);
     const marks = shared(TRIAGED) ?? {}, aiTags = shared(AI_TRIAGE) ?? {};
-    const prs = gh.prs ?? [];
+    // Drafts aren't asking for review yet; they show up once they're marked ready.
+    const prs = (gh.prs ?? []).filter((p) => !p.draft);
     const back = new Map(prs.map((p) => [p.url + p.number, this.resurfaced(p, marks[p.url])]));
     const isDone = (p) => Boolean(marks[p.url]) && !back.get(p.url + p.number);
     // You care (asked by name, tagged You care, or not tagged yet): approved with CI passed, then CI passed, then the rest.
@@ -201,7 +258,8 @@ export const reviewViews = {
     if (this.reviewOrder?.at !== aiKey) this.reviewOrder = { at: aiKey,
       pos: new Map(prs.slice().sort((a, b) => group(a) - group(b) || Date.parse(a.requestedAt) - Date.parse(b.requestedAt)).map((p, i) => [p.url, i])) };
     const sorted = prs.slice().sort((a, b) => (this.reviewOrder.pos.get(a.url) ?? 1e9) - (this.reviewOrder.pos.get(b.url) ?? 1e9));
-    const open = sorted.filter((p) => !isDone(p)), done = sorted.filter(isDone);
+    const openStacks = stackOrder(sorted.filter((p) => !isDone(p)), prs), doneStacks = stackOrder(sorted.filter(isDone), prs);
+    const open = openStacks.list, done = doneStacks.list, stackOf = (p) => openStacks.info.get(p.url) ?? doneStacks.info.get(p.url);
     const prW = Math.ceil(Math.max(2 * 6.2, ...prs.map((p) => `#${p.number}`.length * 7.2))) + 6;
     const sizeW = Math.ceil(Math.max(4 * 6.2, ...prs.map((p) => `+${p.additions} −${p.deletions}`.length * 6.4))) + 6;
     const watching = done.filter((p) => marks[p.url]?.watch).length;
@@ -235,6 +293,7 @@ export const reviewViews = {
             .child(svg(`mods/squirrel-panel/${expanded ? "chevron-down" : "chevron-right"}.svg`).size(11).text_color(t.dim)).child(dot))
           .child(c.review(p)).child(c.ci(p)).child(c.link(p, prW))
           .child(h_flex().flex_1().min_w(0).gap(5).items_center()
+            .when(Boolean(stackOf(p)), (el) => el.child(this.stackTag(p, stackOf(p), c, t)))
             .when(p.mine, (el) => el.child(c.tag("@you", t.accent, true)))
             .when(Boolean(again), (el) => el.child(c.tag(`↻ ${again}`, c.yellow, false)))
             .when(p.mentioned, (el) => el.child(c.tag("mentioned", t.accent, false)))

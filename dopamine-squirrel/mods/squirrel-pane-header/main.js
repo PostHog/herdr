@@ -110,7 +110,8 @@ export default class Pane extends View {
     const said = core?.report?.msg ?? "";
     const background = /still running$/.test(said) ? said.replace(/ still running$/, " in background") : null;
     // The core's row count: the pane's own scroll length doesn't follow its height.
-    const open = (core?.rows ?? 0) > 1;
+    // More than 3 lines: a pane nudged open by a line or two (lid, monitor change) still counts as shut.
+    const open = (core?.rows ?? 0) > 3;
     const seen = shared(SEEN) ?? {};
     if (open && coreState !== "working" && turn != null && seen[p.terminal] !== turn) setShared(SEEN, { ...seen, [p.terminal]: turn });
     this.shiny = Boolean(p.program?.agent) && !open && coreState === "done" && turn != null && seen[p.terminal] !== turn;

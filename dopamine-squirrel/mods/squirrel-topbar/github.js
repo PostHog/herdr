@@ -25,8 +25,8 @@ async function myTeams(me, orgs) {
 // PRs waiting on my review (directly or through a team), fetched every 5 minutes into
 // shared "squirrel.github" for the GitHub view in squirrel-panel and the count badge here.
 export const GH_EVERY_MS = 5 * 60 * 1000;
-const PR_FIELDS = `number title url isDraft createdAt updatedAt additions deletions reviewDecision
-      repository { nameWithOwner } author { login }
+const PR_FIELDS = `number title url isDraft createdAt updatedAt additions deletions reviewDecision baseRefName headRefName
+      repository { nameWithOwner defaultBranchRef { name } } author { login }
       commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
       reviews(last: 50) { nodes { author { __typename login } state submittedAt bodyText url } }
       comments(last: 30) { nodes { author { __typename login } createdAt bodyText url } }
@@ -157,6 +157,8 @@ function toPr(n, me, notes) {
     mentioned: activity.some((a) => a.text.includes(`@${me}`)),
     notification: note?.unread ? { reason: note.reason, unread: true } : null,
     number: n.number, title: n.title, url: n.url, draft: n.isDraft, repo: n.repository.nameWithOwner,
+    // Stacked PRs: based on another PR's branch rather than the repo's default branch.
+    base: n.baseRefName, head: n.headRefName, stacked: Boolean(n.baseRefName && n.baseRefName !== n.repository.defaultBranchRef?.name),
     author: n.author?.login ?? "ghost", created: n.createdAt, updated: n.updatedAt,
     additions: n.additions, deletions: n.deletions, review: n.reviewDecision,
     ci: head?.statusCheckRollup?.state ?? null,
@@ -221,6 +223,22 @@ export function fetchGh(cx) {
   return running;
 }
 
+// For a stacked PR whose parent isn't in the queue: the open or merged PR behind its base branch, in one query.
+async function findStackParents(prs) {
+  const need = [...new Map(prs.filter((p) => p.stacked && !prs.some((q) => q.repo === p.repo && q.head === p.base))
+    .map((p) => [`${p.repo}:${p.base}`, p])).values()];
+  if (!need.length) return;
+  const d = await ghGraphql(`query { ${need.map((p, i) => {
+    const [owner, name] = p.repo.split("/");
+    return `s${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequests(headRefName: ${JSON.stringify(p.base)}, first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number url state } } }`;
+  }).join("\n")} }`).catch(() => null);
+  need.forEach((p, i) => {
+    const parent = d?.[`s${i}`]?.pullRequests?.nodes?.[0];
+    if (!parent) return;
+    for (const q of prs) if (q.repo === p.repo && q.base === p.base) q.stackParent = { number: parent.number, url: parent.url, state: parent.state };
+  });
+}
+
 async function fetchGhOnce() {
   const prev = shared("squirrel.github") ?? {};
   setShared("squirrel.github", { ...prev, loading: true });
@@ -257,6 +275,7 @@ async function fetchGhOnce() {
       next.prs.push({ ...p, mine: asks.some((e) => e.requestedReviewer?.login === me), rereview: p.myReview === "stale", requestedAt: asks.at(-1).createdAt });
     }
   }
+  if (next.prs) await findStackParents(next.prs);
   take(mine, "mine", (d) => d.list.nodes.filter((n) => n?.number).map((n) => toPr(n, d.viewer.login, notes)));
   take(merged, "merged", (d) => d.list.nodes.filter((n) => n?.number)
     .map((n) => ({ number: n.number, title: n.title, url: n.url, repo: n.repository.nameWithOwner, created: n.createdAt, mergedAt: n.mergedAt,

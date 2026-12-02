@@ -10,11 +10,15 @@ Jake Ruth's opinionated, ADHD-proof Herdr setup: one top bar and one panel for e
 
 ![Top bar](screenshots/top-bar.gif)
 
-Review count, a fact-check button (paste a Slack link or screenshot, Claude checks it before you hit send), one-click standup, and a slow neon glow (sped up here).
+Review count, a fact-check button (paste a Slack link or screenshot, Claude checks it before you hit send), one-click standup, the reminders bell, recently closed Claude panes, and a slow neon glow (sped up here).
+
+The clock lists Claude panes you closed in the last 7 days. Click one to resume it in the same folder, account and model. A fact check shows what you checked and the first line of the verdict.
 
 A bell for reminders: `cmd-shift-r`, type "monday 8am review the deploy PR" and Claude reads the time and task. Tick "Use this conversation" and it pulls what the task needs from the Claude pane you're in. Nothing saves until you confirm. When one comes due you get a toast and a Mac notification, and Start opens Claude with the task typed in. Reminders are in `data/squirrel/reminders.json`, so a force quit can't lose them.
 
 ## Pane headers
+
+![Pane headers](screenshots/pane-headers.png)
 
 Each Claude pane shows its account's dragon, model and effort. Click the dragon to move that conversation to your other account, same history. A collapsed pane with a reply you haven't opened gets a glowing Unread chip. Work Claude left running in the background shows as quiet text ("1 shell in background"), so the spinner only means it's replying.
 
@@ -32,11 +36,13 @@ Your PostHog devboxes: running or stopped, when each auto-stops, which folder is
 
 ![Reviews](screenshots/reviews.png)
 
-PRs waiting on you. **DONE** hides one for good, **WATCH** hides it until it changes. **CC** opens Claude on the PR, or resumes your last review of it. Clear the queue for confetti.
+PRs waiting on you. **DONE** hides one for good, **WATCH** hides it until it changes. **CC** opens Claude on the PR for a deep review with a short answer: what it does, what it means for you, and any bugs it checked against the code. A second click resumes your last review of it. Clear the queue for confetti.
 
 A PR that asked you or your team stays here after you comment or request changes, until you approve it. It gets `↻ new commits` when the author pushes after your review.
 
-Team review requests get an AI tag: **You care** or **Not important**. Click a tag to flip it, and expand the row to add a note on why. Before each tagging round, Opus rebuilds the rules from your base rules and all your feedback, then open PRs are tagged again. The header shows how many tags you've left unflipped. Base rules: `~/.config/herdr-app/review-triage.md` (copy `mods/squirrel-topbar/review-triage.md` to start). Learned rules: `~/.config/herdr-app/review-triage.learned.md`. Tagging runs `claude -p` with no tools on your default Claude login.
+Stacked PRs stay together in Reviews, bottom of the stack first, children indented with **stack 2/3**. A PR stacked on one that isn't in your queue shows **on #N**; click it to open that PR, which comes first.
+
+Team review requests get an AI tag: **You care** or **Not important**. Click a tag to flip it, and expand the row to add a note on why. The tagger reads your rules, `~/.config/herdr-app/review-triage.md` (copy `mods/squirrel-topbar/review-triage.md` to start), which only you edit, plus every PR you've flipped or noted, word for word, as examples that outrank the rules. A new flip or note re-tags the open PRs. Tagging runs `claude -p` with no tools on your default Claude login.
 
 Below them, PRs that asked for you by name, or team PRs tagged You care, that merged without your review, to glance at and tick off.
 
@@ -44,7 +50,7 @@ Below them, PRs that asked for you by name, or team PRs tagged You care, that me
 
 ![My PRs](screenshots/my-prs.gif)
 
-Your open PRs in any repo, the Trunk merge queue, and what merged this week, with a visualizer for the wins. Click a row to read its comments.
+Your open PRs in any repo, the Trunk merge queue, and what merged this week, with a visualizer for the wins. Click a row to read its comments. **CC** works through reviewers' comments: it fixes lint, typos and obvious test breaks locally, drafts a reply per comment, and pushes or posts only when you say so.
 
 ## Keys
 
@@ -58,7 +64,7 @@ Your open PRs in any repo, the Trunk merge queue, and what merged this week, wit
 | `cmd-w` | Close a pane (asks first) |
 | `cmd-a` | The selected pane fills its column; the others shrink to their header |
 | `cmd-s` / `cmd-shift-s` | Only the panes above / below shrink; the selected pane takes their space |
-| `cmd-shift-a` | Open panes (and the selected one) get equal heights |
+| `cmd-shift-a` | Open panes (and the selected one) get equal heights. A pane showing 3 lines or fewer counts as shrunk |
 | Same key within 5 s | Undo the last of those four |
 | `cmd-shift-r` | Add a reminder in plain words |
 | `cmd-alt-r` | Show reminders (the bell) |
@@ -68,7 +74,7 @@ Your open PRs in any repo, the Trunk merge queue, and what merged this week, wit
 These assume Jake's setup. Change them in `~/.config/herdr-app/squirrel.json`, or skip them.
 
 - **Standup button:** Jake's `standup` skill from the PostHog MCP, in his second Claude subscription.
-- **CC review button:** Jake's `explaining-prs` skill from the PostHog MCP.
+- **CC review button:** Jake's `explaining-prs` and `reviewing-code-deeply` skills from the PostHog MCP.
 - **Merge queue:** PostHog's Trunk queue and a `PostHog/posthog` checkout.
 - **Plan limits:** Jake's two Claude subscriptions.
 - **Cloud-task PRs in My PRs:** PostHog cloud tasks, read with your `posthog-cli login`.

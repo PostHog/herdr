@@ -13,7 +13,7 @@ Laid out for a vertical monitor; works on a wide one too. [README.md](README.md)
 4. Optional, for context %, cost and plan limits: set Claude Code's `statusLine` to this piece's script (see [Claude status](#claude-status)).
 5. Optional: personal settings in `~/.config/herdr-app/squirrel.json` (see [Settings](#settings)).
 
-> **Not at PostHog?** Three things are PostHog-specific and fail quietly elsewhere: the review button and the standup button ask Claude to load a skill from the PostHog MCP's project skill store (`explaining-prs`, `standup`), and the merge queue table reads the Trunk bot. Point `reviewSkill` and `standupSkill` at skills you have, or ignore those buttons. Everything else works anywhere.
+> **Not at PostHog?** Three things are PostHog-specific and fail quietly elsewhere: the review button and the standup button ask Claude to load skills from the PostHog MCP's project skill store (`explaining-prs`, `reviewing-code-deeply`, `standup`), and the merge queue table reads the Trunk bot. Point `reviewSkill`, `deepReviewSkill` and `standupSkill` at skills you have, or ignore those buttons. Everything else works anywhere.
 
 ## What it does
 
@@ -45,9 +45,10 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 - Columns: review status, CI, PR link (turns purple once clicked), title with tags, author, WAITING (red after 48 h), last update, new comments since your last review, size.
 - Blue dot: you haven't reviewed it. Ring: new commits since your review. `mentioned`: someone @-mentioned you.
 - Click a row (not the link) to unfold who it waits on and the last few human comments.
-- **CC**: opens a pane below running Claude with your review skill on that PR. A second click jumps to that pane. If you closed that pane, the click resumes the same conversation (`claude --resume`), so a PR that comes back picks up where you left off.
+- **CC**: opens a pane below running Claude (Opus 5.5, high effort) with your review skills on that PR: a deep review, answered short, with a **Bugs** line for verified findings. A second click jumps to that pane. If you closed that pane, the click resumes the same conversation (`claude --resume`), so a PR that comes back picks up where you left off.
 - **DONE**: hide it for good. **WATCH**: hide it until new commits, a new comment or a new request, then it comes back on top with an amber `↻` tag. The row shows the tick, then fades out. Ticking the last one plays confetti (`mods/squirrel-confetti/`).
 - At most 10 rows show; the rest scroll under a sticky header.
+- **Stacks**: a PR based on another PR's branch sits right under it, indented, with `stack 2/3`. The stack sorts where its highest-ranked PR would. A PR stacked on one that isn't in your queue shows `on #N`, which opens that PR. Branches come from the same GitHub query; the parent's number is one extra lookup.
 - **Merged without your review**: below the open PRs, PRs from the last week that asked for you by name and merged before you reviewed. Team requests don't count. Click a row to see who asked and who reviewed instead; **SEEN** hides it. The section shows only while one is unchecked.
 
 ### My PRs (`mods/squirrel-panel/my-prs.js`)
@@ -65,7 +66,7 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 - `mods/squirrel-pane-header/`: pane headers with the pane's name, folder, and split, zoom and close buttons.
 - `mods/squirrel-rename/`: `cmd-r` names the focused pane. Herdr only names tabs, so names live in shared state.
 - `mods/squirrel-error/`: clicking a failed GitHub refresh in the panel header shows the full error. Every failure is also appended to `~/.config/herdr-app/squirrel-errors.log`.
-- `mods/squirrel-reopen/`: the clock in the top bar lists Claude sessions closed in the last 3 days, newest first, with how long ago each closed. Click one to resume it in a pane below the focused one, under the same account and folder. `squirrel-topbar.reopen` opens it from a key.
+- `mods/squirrel-reopen/`: the clock in the top bar lists Claude sessions closed in the last 7 days, newest first, with how long ago each closed. A fact check shows what you pasted after "Here it is:" and the first line of Claude's first answer. Click one to resume it in a pane below the focused one, under the same account and folder. `squirrel-topbar.reopen` opens it from a key.
 - `mods/squirrel-account/`: with two or more `claudeProfiles`, every Claude pane the top bar starts (`cmd-t`, `cmd-shift-d`, standup, fact-check) first asks which account: press 1, 2… or Enter for the last one used. The standup keeps `standupCommand`'s flags but runs on the account picked. A pick sets off `mods/squirrel-dragon/`, a dragon that breathes fire in that account's colour.
 - `mods/squirrel-new-menu/`: a new-pane menu. Nothing in the top bar opens it any more.
 - `layouts/Dopamine-Squirrel.json`: the top bar, the panel under it (`agents-panel`), then panes with Herdr's Files and Changes column on the right. No spaces list: this setup lives in one space.
@@ -88,6 +89,7 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 ```json
 {
   "reviewSkill": "explaining-prs",
+  "deepReviewSkill": "reviewing-code-deeply",
   "standupSkill": "standup",
   "standupCommand": ["env", "CLAUDE_CONFIG_DIR=~/.claude-personal", "claude"],
   "posthogCheckout": "~/code/posthog",
@@ -99,7 +101,7 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 }
 ```
 
-- `reviewSkill`, `standupSkill`: project skills the CC and standup buttons ask Claude to load from the PostHog MCP.
+- `reviewSkill`, `deepReviewSkill`, `standupSkill`: project skills the CC and standup buttons ask Claude to load from the PostHog MCP. CC on Reviews loads the first two: the deep one finds bugs, the other shapes the answer. CC on My PRs loads the deep one.
 - `standupCommand`: how the standup pane starts Claude. Defaults to `["claude"]`; the example uses a second Claude subscription.
 - `posthogCheckout`: where `trunk` runs. Uses that checkout's flox `trunk` when there is one, else `trunk` on your PATH.
 - `nicknames`: short names for GitHub logins on the teammate-approved chips, e.g. `{"octocat": "cat"}`.
@@ -119,6 +121,6 @@ Context % and session cost come from Claude Code's statusline input, and so do l
 
 ## For agents changing this
 
-- Shared state keys: `squirrel.github` (PR lists, written by the top bar), `squirrel.triaged`, `squirrel.visited`, `squirrel.view`, `squirrel.pane-names`, `squirrel.review-panes`, `squirrel.review-sessions`, `squirrel.standup-pane`, `squirrel.settings`, `squirrel.ai-triage`, `squirrel.ai-triage-feedback`, `squirrel.ai-triage-learned`.
+- Shared state keys: `squirrel.github` (PR lists, written by the top bar), `squirrel.triaged`, `squirrel.visited`, `squirrel.view`, `squirrel.pane-names`, `squirrel.review-panes`, `squirrel.review-sessions`, `squirrel.standup-pane`, `squirrel.settings`, `squirrel.ai-triage`, `squirrel.ai-triage-feedback`.
 - The top bar owns fetching. The panel only reads `squirrel.github`, so a different fetcher can feed it.
 - Panel views are mixins on one `View`: `agents.js`, `reviews.js`, `my-prs.js`, with `table.js` for the shared cells and `shared.js` for constants.
