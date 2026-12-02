@@ -8,7 +8,7 @@ const PR_FIELDS = `fragment PrFields on PullRequest {
   id number url title isDraft state createdAt updatedAt
   author { login __typename } authorAssociation
   headRefName baseRefName isCrossRepository repository { nameWithOwner }
-  mergeable mergeStateStatus reviewDecision additions deletions changedFiles
+  mergeable reviewDecision additions deletions changedFiles
   autoMergeRequest { enabledAt } mergeQueueEntry { state position }
   stack { size } stackEntry { position }
   labels(first: 30) { nodes { name } }
@@ -19,7 +19,7 @@ const PR_FIELDS = `fragment PrFields on PullRequest {
 }`;
 
 const MY_PRS_QUERY = `query($q: String!, $after: String) { viewer { login }
-  search(query: $q, type: ISSUE, first: 20, after: $after) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ...PrFields } } } } ${PR_FIELDS}`;
+  search(query: $q, type: ISSUE, first: 10, after: $after) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ...PrFields } } } } ${PR_FIELDS}`;
 
 const REVIEW_FIELDS = `fragment ReviewFields on PullRequest {
   id number url title isDraft createdAt updatedAt additions deletions changedFiles
@@ -42,7 +42,7 @@ const MERGE_STATE_QUERY = `query($owner: String!, $name: String!, $number: Int!)
 const MERGE_STATE_CONCURRENCY = 6;
 
 const REVIEWS_QUERY = `query($q: String!, $after: String) { viewer { login }
-  search(query: $q, type: ISSUE, first: 20, after: $after) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ...ReviewFields } } } } ${REVIEW_FIELDS}`;
+  search(query: $q, type: ISSUE, first: 10, after: $after) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ...ReviewFields } } } } ${REVIEW_FIELDS}`;
 
 const TEAMS_QUERY = `query($org: String!, $login: String!) { organization(login: $org) {
   teams(first: 100, userLogins: [$login]) { nodes { combinedSlug } } } }`;
@@ -365,9 +365,8 @@ async function markStackDepth(prs, trunkRepo) {
 }
 
 export async function fetchMyPrs(repos, watched, trunkRepo = null, trunk = null) {
-  const { viewer, nodes } = await searchAll(MY_PRS_QUERY, `is:pr is:open author:@me archived:false ${repoQualifier(repos)}`, 2);
-  const prs = nodes.map((node) => normalizePr(node, viewer));
-  const known = new Set(prs.map((pr) => `${pr.repo}#${pr.number}`));
+  const { viewer, nodes } = await searchAll(MY_PRS_QUERY, `is:pr is:open author:@me archived:false ${repoQualifier(repos)}`, 4);
+  const known = new Set(nodes.map((node) => `${node.repository.nameWithOwner}#${node.number}`));
   const missing = watched.filter((key) => !known.has(key));
   if (missing.length) {
     const parts = missing.map((key, index) => {
@@ -376,8 +375,10 @@ export async function fetchMyPrs(repos, watched, trunkRepo = null, trunk = null)
       return `w${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${Number(number)}) { ...PrFields } }`;
     });
     const watchedData = await graphql(`query { ${parts.join("\n")} } ${PR_FIELDS}`);
-    for (const entry of Object.values(watchedData)) if (entry?.pullRequest) prs.push(normalizePr(entry.pullRequest, viewer));
+    for (const entry of Object.values(watchedData)) if (entry?.pullRequest) nodes.push(entry.pullRequest);
   }
+  await fillMergeStates(nodes);
+  const prs = nodes.map((node) => normalizePr(node, viewer));
   const watchedSet = new Set(watched);
   for (const pr of prs) pr.watching = watchedSet.has(`${pr.repo}#${pr.number}`);
   if (trunkRepo) await markStackDepth(prs, trunkRepo);
@@ -532,7 +533,7 @@ async function fillMergeStates(nodes) {
 }
 
 export async function fetchReviews(repos, trunk = null) {
-  const { viewer, nodes } = await searchAll(REVIEWS_QUERY, `is:pr is:open review-requested:@me archived:false ${repoQualifier(repos)}`, 2);
+  const { viewer, nodes } = await searchAll(REVIEWS_QUERY, `is:pr is:open review-requested:@me archived:false ${repoQualifier(repos)}`, 4);
   const orgs = [...new Set(nodes.map((node) => node.repository.nameWithOwner.split("/")[0]))];
   const [teams] = await Promise.all([viewerTeams(orgs, viewer), fillMergeStates(nodes.filter((node) => !node.isDraft))]);
   const team = await teammates(teams);
