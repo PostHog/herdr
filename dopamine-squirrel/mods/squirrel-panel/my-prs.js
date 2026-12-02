@@ -151,12 +151,12 @@ export const myPrViews = {
 
     // On your own PR, CC works through the reviewers' comments rather than explaining the PR.
     const handlePrompt = (p) => [
-      `Review comments on my PR ${p.url}. Read every unresolved thread, review body and comment, and the CI status.`,
+      `Load my ${settings().deepReviewSkill ?? "reviewing-code-deeply"} skill from the PostHog MCP and use it to work through the review on my PR ${p.url}: every unresolved thread, review body and comment, and the CI status.`,
       "Some comments are from people, some from bots. Bot findings are usually right but not always: check each against the code before agreeing with it.",
       "An item is mechanical only if it's lint or formatting, a typo or copy fix, or a test broken in an obvious way. A reviewer's direct request is never mechanical, however easy it looks.",
-      "Fix mechanical items now and push them to the PR's branch (never force-push). Don't change anything else, and don't reply, react or resolve anything.",
-      "Then give me one list, one row per item: who asked and what, your take (agree, disagree, or needs me), the change you'd make, and a draft reply in my voice.",
-      "Wait for my go, then do only what I approve, and post only the replies I approved, worded as I approved them. Be clear, concise and direct, no filler or pedantry.",
+      "Fix mechanical items now and commit them locally; don't push. Don't change anything else, and don't reply, react or resolve anything.",
+      "Then give me one list, one row per item: who asked and what, your take (agree, disagree, or needs me), whether it's introduced, made worse or was already there, the change you'd make, and a draft reply in my voice.",
+      "Wait for my go, then do only what I approve: push only when I say, and post only the replies I approved, worded as I approved them. Be clear, concise and direct, no filler or pedantry.",
     ].join(" ");
     const ccButton = (p) => this.iconButton(`mine-review-${p.url}`, "mods/squirrel-panel/open-pane.svg", (_e, cx) => this.review(p, cx, handlePrompt(p)), t,
       { spin: this.starting[p.url], color: this.reviewPane(p) ? t.accent : t.muted });

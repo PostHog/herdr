@@ -99,7 +99,7 @@ export default class SquirrelTopbar extends View {
           });
         }
         if (c === "remind" || c?.name === "remind") this.openRemind(cx);
-        if (c === "reminders_open" || c?.name === "reminders_open") openOverlay({ mod: "squirrel-reminders", kind: "popup", width: 520, height: 460, at: belowBar(520) });
+        if (c === "reminders_open" || c?.name === "reminders_open") this.openReminders();
         if (c === "remind_parse" || c?.name === "remind_parse") this.remindParse(cx);
         if (c === "remind_save" || c?.name === "remind_save") {
           const r = shared("squirrel.remind-save");
@@ -146,12 +146,32 @@ export default class SquirrelTopbar extends View {
   }
 
   // GitHub icon with the count of PRs waiting on me; opens the GitHub view in the agents panel.
+  // The list opens under the bell, its right edge lined up with the bell's, from a click or ⌥⌘R. The
+  // bell's place is taken from the pointer whenever it passes over it (kept across restarts); before that
+  // it's where it sits in this layout: the bar starts 31pt down, under the strip at the top of the window,
+  // and the bell's centre is 140pt from the right edge.
+  rememberBell(e) {
+    if (!e?.local_position || !e.bounds) return;
+    const at = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y, width: e.bounds.width, height: e.bounds.height };
+    if (JSON.stringify(at) !== JSON.stringify(this.bellAt)) { this.bellAt = at; localStorage.setItem("bellAt", JSON.stringify(at)); }
+  }
+
+  openReminders() {
+    const W = 520, vw = globalThis.window?.viewport_size?.()?.width ?? 1200;
+    this.bellAt ??= JSON.parse(localStorage.getItem("bellAt") ?? "null");
+    const b = this.bellAt ?? { x: vw - 160, y: 38, width: 40, height: 26 };
+    const x = Math.round(Math.max(8, Math.min(b.x + b.width + 6 - W, vw - W - 8)));
+    openOverlay({ mod: "squirrel-reminders", kind: "popup", width: W, height: 460, at: { x, y: Math.round(b.y + b.height + 6) } });
+  }
+
   // Reminders (reminders.js): the count is how many have come due and wait for Start, Snooze or Dismiss.
   bell(t, stop) {
     const due = (shared(REMINDERS) ?? []).filter((r) => r.status === "due").length;
     return h_flex().id("bell").h(26).px(6).gap(4).flex_none().items_center().rounded(6).text_color(due ? t.foreground : t.dim)
-      .hover((s) => s.bg(t.hover)).tooltip("Reminders ⌥⌘R · add one ⇧⌘R").on_mouse_down("left", stop)
-      .on_click(() => openOverlay({ mod: "squirrel-reminders", kind: "popup", width: 520, height: 460, at: belowBar(520) }))
+      .hover((s) => s.bg(t.hover)).tooltip("Reminders ⌥⌘R · add one ⇧⌘R")
+      .on_mouse_move((e) => this.rememberBell(e))
+      .on_mouse_down("left", (e, cx) => { this.rememberBell(e); stop(e, cx); })
+      .on_click(() => this.openReminders())
       .child(svg("mods/squirrel-topbar/bell.svg").size(15))
       .when(due > 0, (el) => el.child(div().px(5).h(16).flex().items_center().rounded(8).bg(t.blocked).text_color(t.background).text_size(10.5).font_semibold().child(String(due))));
   }
@@ -177,7 +197,7 @@ export default class SquirrelTopbar extends View {
   async openRemind(cx) {
     const f = focused(), pane = panes().find((p) => p.pane === f?.pane);
     const transcript = pane?.program?.agent && f?.terminal ? await readTranscript(f.terminal) : null;
-    openOverlay({ mod: "squirrel-remind", kind: "dialog", width: 560, height: 330, props: { transcript, title: pane?.title ?? null } });
+    openOverlay({ mod: "squirrel-remind", kind: "dialog", width: 560, height: 430, props: { transcript, title: pane?.title ?? null } });
   }
 
   remindParse(cx) {

@@ -1,4 +1,4 @@
-// Claude sessions from the last 3 days that aren't running any more, newest first. Clicking one resumes
+// Claude sessions from the last 7 days that aren't running any more, newest first. Clicking one resumes
 // it in a pane below the focused one, under the account and in the folder it ran in.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -6,10 +6,10 @@ import { props, closeOverlay, theme, run, exec, readTextFile, appHome, home, sha
 
 // Per transcript: a header, the first user lines (cut short; the title is read from their start), the folder
 // it ran in, the last model, /rename title and Claude's own short title (read from the first and last MB: a whole long transcript
-// takes seconds). Then the ids of sessions still running, from each account's
+// takes seconds), and for a fact check the first finished answer. Then the ids of sessions still running, from each account's
 // sessions folder.
 const SCRIPT = `export LC_ALL=C; for d in "$HOME/.claude" "$HOME"/.claude-*; do [ -d "$d/projects" ] || continue
-  find "$d/projects" -maxdepth 2 -name '*.jsonl' -mtime -3 | while read -r f; do
+  find "$d/projects" -maxdepth 2 -name '*.jsonl' -mtime -7 | while read -r f; do
     printf '@@\\t%s\\t%s\\t%s\\n' "$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f")" "$d" "$f"
     head -c 400000 "$f" | grep '"type":"user"' | grep -v '"isMeta":true' | head -12 | cut -c1-3000
     printf 'C\\t%s\\n' "$(grep -m1 -o '"cwd":"[^"]*"' "$f" | head -1)"
@@ -17,6 +17,8 @@ const SCRIPT = `export LC_ALL=C; for d in "$HOME/.claude" "$HOME"/.claude-*; do 
     t=$({ head -c 1000000 "$f"; tail -c 1000000 "$f"; } | grep -E '"(customTitle|aiTitle)"')
     printf 'T\\t%s\\n' "$(printf '%s' "$t" | grep -o '"customTitle":"[^"]*"' | tail -1)"
     printf 'A\\t%s\\n' "$(printf '%s' "$t" | grep -o '"aiTitle":"[^"]*"' | tail -1)"
+    case "$t" in *'"customTitle":"Fact check"'*)
+      printf 'V\\t%s\\n' "$(grep '"type":"assistant"' "$f" | grep '"stop_reason":"end_turn"' | grep -m1 '"type":"text"' | cut -c1-4000)";; esac
   done
   cat "$d"/sessions/*.json 2>/dev/null | grep -o '"sessionId":"[^"]*"' | sed 's/^/L\\t/'
 done`;
@@ -34,6 +36,24 @@ function firstPrompt(lines) {
     return text.replace(/\s+/g, " ").slice(0, 120);
   }
   return null;
+}
+
+// A fact check's title is always "Fact check": what was checked is what you pasted after "Here it is:"
+// (empty for a screenshot), and the outcome is the first line of the first answer.
+function factCheck(lines, answer) {
+  let subject = null;
+  for (const line of lines) {
+    const text = lensField(line, "content") ?? lensField(line, "text") ?? "";
+    const at = text.indexOf("Here it is:");
+    if (at < 0) continue;
+    const rest = text.slice(at + 11);
+    subject = rest.replace(/<\/?pasted_content[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+    if (/^(\[Image #\d+\]\s*)+$/.test(subject)) subject = `Screenshot${subject.includes("#2") ? "s" : ""}`;
+    else subject = subject.replace(/\[Image #\d+\]\s*/g, "").trim();
+    break;
+  }
+  const verdict = (lensField(answer ?? "", "text") ?? "").split("\n").map((l) => l.replace(/\*\*/g, "").trim()).find(Boolean) ?? null;
+  return { subject: subject || null, verdict: verdict?.slice(0, 200) ?? null };
 }
 
 // The last list, shown at once while the scan (a second or two) runs again.
@@ -61,11 +81,12 @@ async function closedSessions() {
     else if (line.startsWith("M\t")) cur.model = lensField(line, "model");
     else if (line.startsWith("T\t")) cur.title = lensField(line, "customTitle");
     else if (line.startsWith("A\t")) cur.aiTitle = lensField(line, "aiTitle");
+    else if (line.startsWith("V\t")) cur.answer = line.slice(2);
     else if (line.startsWith("C\t")) cur.cwd = lensField(line, "cwd");
     else cur.lines.push(line);
   }
-  return out.filter((s) => !live.has(s.id)).map((s) => ({ ...s, prompt: firstPrompt(s.lines), lines: undefined }))
-    .filter((s) => s.cwd && (s.title || s.aiTitle || s.prompt)).sort((a, b) => b.at - a.at).slice(0, 60);
+  return out.filter((s) => !live.has(s.id)).map((s) => ({ ...s, prompt: firstPrompt(s.lines), ...(s.title === "Fact check" ? { fact: factCheck(s.lines, s.answer) } : {}), lines: undefined, answer: undefined }))
+    .filter((s) => s.cwd && (s.title || s.aiTitle || s.prompt)).sort((a, b) => b.at - a.at).slice(0, 150);
 }
 
 // Account names from squirrel.json's claudeProfiles, so a second account shows as "work-2", not a folder.
@@ -155,19 +176,23 @@ export default class SquirrelReopen extends View {
     };
     const row = (s, i) => [
       ...(i ? [lensThread(40 + i * 31, i, t)] : []),
-      h_flex().id(s.id).h(30).px(9).gap(10).rounded(6).items_center().flex_none().cursor_pointer()
+      h_flex().id(s.id).when(!s.fact, (el) => el.h(30)).when(Boolean(s.fact), (el) => el.py(5)).px(9).gap(10).rounded(6).items_center().flex_none().cursor_pointer()
         .hover((el) => el.bg("#ffffff0e")).on_click(() => this.reopen(s))
-        .child(div().flex_1().min_w(0).truncate().text_color(th.foreground).child(s.title || s.aiTitle || s.prompt))
+        .child(s.fact
+          ? v_flex().flex_1().min_w(0).gap(1)
+            .child(div().truncate().text_color(th.foreground).child(s.fact.subject ? `Fact check · ${s.fact.subject}` : "Fact check"))
+            .when(Boolean(s.fact.verdict), (el) => el.child(div().truncate().text_size(11).text_color(th.dim).child(s.fact.verdict)))
+          : div().flex_1().min_w(0).truncate().text_color(th.foreground).child(s.title || s.aiTitle || s.prompt))
         .when(others, (el) => el.child(pill(s)))
         .child(div().w(32).flex_none().text_size(11).text_color(th.dim).text_right().child(ago(s.at))),
     ];
     return v_flex().id("squirrel-reopen").track_focus(this.handle).relative().overflow_hidden().w_full().h(LENS_H).min_h(0).p(5).bg(th.popover).text_size(12.5)
       .child(lensLayer(t))
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
-      .child(div().px(9).pt(6).pb(4).text_size(11).text_color(th.dim).child("Closed Claude panes, last 3 days"))
+      .child(div().px(9).pt(6).pb(4).text_size(11).text_color(th.dim).child("Closed Claude panes, last 7 days"))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(list.flatMap(row))
         .when(!this.sessions || list.length === 0 || Boolean(this.error), (el) => el.child(div().px(9).py(6).text_color(th.dim)
-          .child(this.error ? `Couldn't read sessions: ${this.error}` : !this.sessions ? "Loading…" : "Nothing closed in the last 3 days"))));
+          .child(this.error ? `Couldn't read sessions: ${this.error}` : !this.sessions ? "Loading…" : "Nothing closed in the last 7 days"))));
   }
 }
