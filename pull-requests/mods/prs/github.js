@@ -364,7 +364,7 @@ async function markStackDepth(prs, trunkRepo) {
   });
 }
 
-export async function fetchMyPrs(repos, watched, trunkRepo = null, trunk = null) {
+export async function fetchMyPrs(repos, watched, trunkRepo = null, trunk = null, previous = []) {
   const { viewer, nodes } = await searchAll(MY_PRS_QUERY, `is:pr is:open author:@me archived:false ${repoQualifier(repos)}`, 4);
   const known = new Set(nodes.map((node) => `${node.repository.nameWithOwner}#${node.number}`));
   const missing = watched.filter((key) => !known.has(key));
@@ -377,7 +377,7 @@ export async function fetchMyPrs(repos, watched, trunkRepo = null, trunk = null)
     const watchedData = await graphql(`query { ${parts.join("\n")} } ${PR_FIELDS}`);
     for (const entry of Object.values(watchedData)) if (entry?.pullRequest) nodes.push(entry.pullRequest);
   }
-  await fillMergeStates(nodes);
+  await fillMergeStates(nodes, knownMergeStates(previous));
   const prs = nodes.map((node) => normalizePr(node, viewer));
   const watchedSet = new Set(watched);
   for (const pr of prs) pr.watching = watchedSet.has(`${pr.repo}#${pr.number}`);
@@ -516,7 +516,11 @@ function reviewerCounts(node, author) {
   return counts;
 }
 
-async function fillMergeStates(nodes) {
+function knownMergeStates(prs) {
+  return new Map((prs ?? []).map((pr) => [`${pr.repo}#${pr.number}`, pr.mergeState]));
+}
+
+async function fillMergeStates(nodes, known) {
   const queue = [...nodes];
   const worker = async () => {
     for (let node = queue.shift(); node; node = queue.shift()) {
@@ -526,16 +530,17 @@ async function fillMergeStates(nodes) {
         node.mergeStateStatus = data.repository?.pullRequest?.mergeStateStatus ?? null;
       } catch (error) {
         if (error instanceof RateLimited) throw error;
+        node.mergeStateStatus = known.get(`${node.repository.nameWithOwner}#${node.number}`) ?? null;
       }
     }
   };
   await Promise.all(Array.from({ length: MERGE_STATE_CONCURRENCY }, worker));
 }
 
-export async function fetchReviews(repos, trunk = null) {
+export async function fetchReviews(repos, trunk = null, previous = []) {
   const { viewer, nodes } = await searchAll(REVIEWS_QUERY, `is:pr is:open review-requested:@me archived:false ${repoQualifier(repos)}`, 4);
   const orgs = [...new Set(nodes.map((node) => node.repository.nameWithOwner.split("/")[0]))];
-  const [teams] = await Promise.all([viewerTeams(orgs, viewer), fillMergeStates(nodes.filter((node) => !node.isDraft))]);
+  const [teams] = await Promise.all([viewerTeams(orgs, viewer), fillMergeStates(nodes.filter((node) => !node.isDraft), knownMergeStates(previous))]);
   const team = await teammates(teams);
   const now = Date.now();
   return nodes.map((node) => {
