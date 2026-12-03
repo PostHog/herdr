@@ -418,7 +418,11 @@ export default class SpaceTree extends View {
         openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
       })
       .child(svg("mods/workspace-chrome/plus.svg").size(12));
+    const order = spaces().map((x) => x.id);
+    const fromIndex = order.indexOf(this.pressedSpace);
+    const index = order.indexOf(s.id);
     return this.hoverable(h_flex().id(id), id)
+      .relative()
       .h(30)
       .pl(2)
       .pr(8)
@@ -429,7 +433,38 @@ export default class SpaceTree extends View {
       .rounded(8)
       .when(s.active, (el) => el.bg(t.selected))
       .when(!s.active, (el) => el.hover((st) => st.bg(t.hover)))
+      .when(this.pressedSpace === s.id && Boolean(this.overSpace) && this.overSpace !== s.id, (el) => el.opacity(0.5))
+      .when(Boolean(this.pressedSpace) && this.pressedSpace !== s.id && this.overSpace === s.id, (el) => el.child(
+        div().absolute().left(0).right(0).h(2).bg(t.accent)
+          .when(fromIndex < index, (line) => line.bottom(0))
+          .when(fromIndex > index, (line) => line.top(0))))
       .on_click(() => run("space.select", { id: s.id }))
+      .on_mouse_down("left", () => {
+        this.pressedSpace = s.id;
+        this.overSpace = s.id;
+      })
+      .on_mouse_move((e, cx) => {
+        if (!this.pressedSpace) return;
+        if (e.pressed_button !== "left") {
+          this.pressedSpace = null;
+          this.overSpace = null;
+          cx.notify();
+          return;
+        }
+        const source = spaces().find((x) => x.id === this.pressedSpace);
+        const over = source && (source.machine ?? null) === (s.machine ?? null) ? s.id : null;
+        if (this.overSpace === over) return;
+        this.overSpace = over;
+        cx.notify();
+      })
+      .on_mouse_up("left", (_e, cx) => {
+        const from = this.pressedSpace;
+        const over = this.overSpace;
+        this.pressedSpace = null;
+        this.overSpace = null;
+        if (from && from !== s.id && over === s.id) run("space.move", { id: from, index: spaces().findIndex((x) => x.id === s.id) + 1 });
+        cx.notify();
+      })
       .on_mouse_down("right", () => openOverlay({ mod: "space-tree-menu", kind: "popup", width: 200, height: 260, props: { space: s.id } }))
       .child(this.chevron(t, s.id, open, count, top))
       .child(!glyph && avatar
@@ -647,7 +682,7 @@ export default class SpaceTree extends View {
           .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14)))))
       .child(v_flex().id("tree").flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always")
-        .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; cx.notify(); })
+        .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; this.pressedSpace = null; this.overSpace = null; cx.notify(); })
         .children(rows));
   }
 
