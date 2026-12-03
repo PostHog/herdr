@@ -26,7 +26,7 @@ The `Pull-Requests` layout with one tree in place of the spaces and agents lists
   Its X, shown on hover and on the focused row, closes the tab, or just that pane when the tab is split.
   A tab's zoomed pane says `Z`.
 - A sub-agent row focuses its pane, or peeks at it when it has none; its X closes the pane or ends the sub-agent.
-- A space row selects the space on click and opens its menu on right-click: Herdr's space menu plus "Change icon". On hover, its `+` opens Herdr's new-tab menu there.
+- A space row selects the space on click, moves it when dragged onto another space on the same machine, and opens its menu on right-click: Herdr's space menu plus "Change icon". On hover, its `+` opens Herdr's new-tab menu there.
 - The PR page isn't part of the layout: `cmd-shift-g` and the PR panel's `⤢` open it as a dialog over most of the window, as `pr-timeline` does, and `cmd-shift-g` or Esc closes it.
 - The bar above the panes has no tabs, since the tree lists them: the `back-forward` piece's arrows, then room to drag the window (`space-tree-top`), then the `agent-todos` piece's To-do button.
 - `agent.next` and `agent.prev` follow the tree's order.
