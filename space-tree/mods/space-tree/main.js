@@ -443,8 +443,14 @@ export default class SpaceTree extends View {
         this.pressedSpace = s.id;
         this.overSpace = s.id;
       })
-      .on_mouse_move((_e, cx) => {
+      .on_mouse_move((e, cx) => {
         if (!this.pressedSpace) return;
+        if (e.pressed_button !== "left") {
+          this.pressedSpace = null;
+          this.overSpace = null;
+          cx.notify();
+          return;
+        }
         const source = spaces().find((x) => x.id === this.pressedSpace);
         const over = source && (source.machine ?? null) === (s.machine ?? null) ? s.id : null;
         if (this.overSpace === over) return;
