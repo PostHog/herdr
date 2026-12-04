@@ -429,7 +429,7 @@ export default class ClaudeUsage extends View {
           .child(div().w(34).flex_none().text_size(12).text_color(t.muted).child(w.label))
           .child(this.bar(t, reset ? 0 : v.used, 5))
           .child(div().w(30).flex_none().text_right().text_size(12).text_color(reset ? t.muted : v.used >= prefs().warn ? this.color(t, v.used) : t.foreground).child(reset ? "--" : `${Math.round(v.used)}%`))
-          .child(div().id(`cu-reset-${w.key}`).w(66).flex_none().text_right().truncate().text_size(11).text_color(t.muted)
+          .child(div().id(`cu-reset-${w.key}`).w(58).flex_none().text_right().truncate().text_size(11).text_color(t.muted)
             .tooltip(resetText(v.resets, true).replace(/^r/, "R"))
             .child(resetText(v.resets).replace(/^resets /, ""))));
       }
