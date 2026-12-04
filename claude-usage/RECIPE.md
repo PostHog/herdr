@@ -13,7 +13,7 @@ Its Settings dialog adds real token counts for each Claude Code session in Herdr
 - The strip is a card in the theme's `surface` color with a 1 px `border`, 8 px corners.
   Its header says "Claude usage", how long ago the numbers last changed ("3m ago") and a settings icon. In a narrow sidebar the title truncates, so the time and the icon always fit.
 - Under it, one row per limit: "5h", "week", and "spend" behind a gateway with a spend limit.
-  Each row is one line: the limit's name, a 5 px bar, the percentage, and the reset time right-aligned at the end ("11:20pm", "Mon 4pm", "in 42m"). In a narrow sidebar the time ends in "…", and its tooltip has the full time ("Resets Mon 4:00 pm").
+  Each row is one line: the limit's name, a 5 px bar, the percentage, and the reset time right-aligned at the end ("11:20pm", "Mon 4pm", "in 42m"). The rows are laid out as columns, so names, percentages and times line up and each column is as wide as its longest text; only the bars shrink in a narrow sidebar. The time's tooltip has the full time ("Resets Mon 4:00 pm").
 - Bar colors come from the theme: `accent` below the warn level, `working` from the warn level (80% by default), `blocked` from the urgent level (95%).
 - After an hour with no change, the rows dim. After a window resets with no new reply, its row shows "--" and "reset at 11:20pm".
 - When a refresh fails, the rows dim and the header says "couldn't refresh" in the `working` color, with the error as its tooltip.

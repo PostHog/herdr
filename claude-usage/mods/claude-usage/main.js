@@ -421,18 +421,21 @@ export default class ClaudeUsage extends View {
       if (s.kind === "signedout") card.child(h_flex().child(this.button(t, "cu-login", "Log in", () => this.startClaude("Claude login", ["claude", "auth", "login"]), true)));
       if (s.kind === "unlinked") card.child(h_flex().child(this.button(t, "cu-connect", this.busy.link ? "Connecting" : "Connect", () => this.askConnect(), true)));
     } else {
-      for (const w of WINDOWS) {
+      const rows = WINDOWS.filter((w) => this.data.windows[w.key]).map((w) => {
         const v = this.data.windows[w.key];
-        if (!v) continue;
-        const reset = v.resets * 1000 <= Date.now();
-        card.child(h_flex().h(16).line_height("16px").items_center().gap(8).when(Boolean(old), (el) => el.opacity(0.6))
-          .child(div().w(34).flex_none().text_size(12).text_color(t.muted).child(w.label))
-          .child(this.bar(t, reset ? 0 : v.used, 5))
-          .child(div().w(30).flex_none().text_right().text_size(12).text_color(reset ? t.muted : v.used >= prefs().warn ? this.color(t, v.used) : t.foreground).child(reset ? "--" : `${Math.round(v.used)}%`))
-          .child(div().id(`cu-reset-${w.key}`).w(58).flex_none().text_right().truncate().text_size(11).text_color(t.muted)
-            .tooltip(resetText(v.resets, true).replace(/^r/, "R"))
-            .child(resetText(v.resets).replace(/^resets /, ""))));
-      }
+        return { w, v, reset: v.resets * 1000 <= Date.now() };
+      });
+      const column = () => v_flex().flex_none().gap(8);
+      const cell = (id) => (id ? h_flex().id(id) : h_flex()).h(16).line_height("16px").items_center();
+      card.child(h_flex().gap(8).when(Boolean(old), (el) => el.opacity(0.6))
+        .child(column().children(rows.map(({ w }) => cell().text_size(12).text_color(t.muted).child(w.label))))
+        .child(column().flex_1().min_w(0).children(rows.map(({ v, reset }) => cell().w_full().child(this.bar(t, reset ? 0 : v.used, 5)))))
+        .child(column().items_end().children(rows.map(({ v, reset }) => cell().text_size(12)
+          .text_color(reset ? t.muted : v.used >= prefs().warn ? this.color(t, v.used) : t.foreground)
+          .child(reset ? "--" : `${Math.round(v.used)}%`))))
+        .child(column().items_end().children(rows.map(({ w, v }) => cell(`cu-reset-${w.key}`).text_size(11).text_color(t.muted)
+          .tooltip(resetText(v.resets, true).replace(/^r/, "R"))
+          .child(resetText(v.resets).replace(/^resets /, ""))))));
     }
     return this.sized(v_flex().id("cu-root").size_full().justify_end().px(10).pb(8).child(card));
   }
