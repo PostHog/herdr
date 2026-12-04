@@ -425,14 +425,13 @@ export default class ClaudeUsage extends View {
         const v = this.data.windows[w.key];
         if (!v) continue;
         const reset = v.resets * 1000 <= Date.now();
-        card.child(v_flex().gap(2).when(Boolean(old), (el) => el.opacity(0.6))
-          .child(h_flex().h(16).line_height("16px").items_center().gap(8)
-            .child(div().w(34).flex_none().text_size(12).text_color(t.muted).child(w.label))
-            .child(this.bar(t, reset ? 0 : v.used, 5))
-            .child(div().w(34).flex_none().text_right().text_size(12).text_color(reset ? t.muted : v.used >= prefs().warn ? this.color(t, v.used) : t.foreground).child(reset ? "--" : `${Math.round(v.used)}%`)))
-          .child(div().id(`cu-reset-${w.key}`).pl(42).h(14).line_height("14px").truncate().text_size(11).text_color(t.muted)
+        card.child(h_flex().h(16).line_height("16px").items_center().gap(8).when(Boolean(old), (el) => el.opacity(0.6))
+          .child(div().w(34).flex_none().text_size(12).text_color(t.muted).child(w.label))
+          .child(this.bar(t, reset ? 0 : v.used, 5))
+          .child(div().w(30).flex_none().text_right().text_size(12).text_color(reset ? t.muted : v.used >= prefs().warn ? this.color(t, v.used) : t.foreground).child(reset ? "--" : `${Math.round(v.used)}%`))
+          .child(div().id(`cu-reset-${w.key}`).w(66).flex_none().text_right().truncate().text_size(11).text_color(t.muted)
             .tooltip(resetText(v.resets, true).replace(/^r/, "R"))
-            .child(resetText(v.resets))));
+            .child(resetText(v.resets).replace(/^resets /, ""))));
       }
     }
     return this.sized(v_flex().id("cu-root").size_full().justify_end().px(10).pb(8).child(card));
