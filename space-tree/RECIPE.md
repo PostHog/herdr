@@ -8,7 +8,7 @@ The `Pull-Requests` layout with one tree in place of the spaces and agents lists
   With the `coder-devbox` piece enabled, a devbox's header also gets that piece's globe and right-click menu.
   A machine with no spaces offers "New space there".
 - Each space is a row with its avatar, its name and a chevron that folds it.
-  The avatar is an icon picked with "Change icon" in the space's right-click menu. Without one, it's the GitHub avatar of the repo's owner (from the `origin` remote, `github.com/<owner>.png`, downloaded once a day into `data/space-tree/avatars/` under Herdr's home), else the space's first letter on its color, as in Herdr's own list.
+  The avatar is an icon picked with "Change icon" in the space's right-click menu. Without one, it's the GitHub avatar of the repo's owner (from the `origin` remote, `github.com/<owner>.png`, downloaded once a day into `data/space-tree/avatars/` under Herdr's home), else the space's first letter on its color, as in Herdr's own list. In a layout that declares Herdr's `space_marks` option, "Color" shows a small color dot instead, as Herdr's spaces list does; Space-Tree doesn't declare it.
   The picker has all 1,539 Lucide icons (downloaded the first time it opens), a hand-picked 95 first, and a search field that matches their names and Lucide's tags ("money" finds the dollar sign). Up, down and Tab move through the matches, with the highlighted icon's name under the grid; Enter or a click picks, and the first tile goes back to the default (the GitHub avatar, or the letter).
   Each space keeps its own icon, so worktrees of one repo can look different.
   Folded, it shows its most urgent agent's status.
