@@ -34,7 +34,6 @@ const devboxUi = (name) => terminals().find((t) => t.labels?.["coder-devbox.ui"]
 // hidden otherwise, so turning a piece off leaves no empty or stale block.
 const PIECE_BLOCKS = [
   { id: "back-forward", mod: "back-forward" },
-  { id: "inbox", mod: "ph-inbox" },
   { id: "claude-usage", mod: "claude-usage" },
   { id: "todos", mod: "agent-todos" },
   { id: "todos-button", mod: "agent-todos" },
