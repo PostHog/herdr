@@ -33,20 +33,6 @@
               "min": 180
             },
             {
-              "id": "inbox",
-              "type": "block",
-              "content": {
-                "mod": "ph-inbox",
-                "props": {
-                  "compact": true
-                }
-              },
-              "size": {
-                "px": 40.0
-              },
-              "hidden": true
-            },
-            {
               "id": "pull-requests",
               "type": "block",
               "content": {
