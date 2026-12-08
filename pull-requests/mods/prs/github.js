@@ -248,9 +248,10 @@ export function readyToMerge(pr) {
 }
 
 const silentApproval = (review) => review.state === "APPROVED" && !review.body?.trim() && !review.comments?.totalCount;
+const countsAsNewReview = (review) => review.state !== "DISMISSED" && !silentApproval(review);
 
 function lastReviewByOthers(node, viewer) {
-  const times = (node.reviews?.nodes ?? []).filter((review) => review.submittedAt && review.author?.login !== viewer && !silentApproval(review)).map((review) => review.submittedAt);
+  const times = (node.reviews?.nodes ?? []).filter((review) => review.submittedAt && review.author?.login !== viewer && countsAsNewReview(review)).map((review) => review.submittedAt);
   return times.length ? times.sort().pop() : null;
 }
 
