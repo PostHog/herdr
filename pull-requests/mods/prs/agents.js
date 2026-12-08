@@ -46,7 +46,7 @@ export function fixPrompt(pr, extra = "") {
   return `Get my pull request ${pr.url} (${pr.repo}#${pr.number}, branch ${pr.headRef}) mergeable. You're in a worktree with that branch checked out.
 
 Keep going until all three hold:
-1. Every review thread is resolved. Human feedback comes first. Bot comments are advisory: check each claim against the code, then fix it or reply with the reason it doesn't apply, and resolve the thread either way.
+1. Every review thread is resolved, apart from questions you leave open for a person (see the rules). Human feedback comes first. Bot comments are advisory: check each claim against the code, then fix it or reply with the reason it doesn't apply, and resolve the thread either way.
 2. CI is green on the head commit. Read the current failing logs with gh, fix real failures, and prove any claim that a failure isn't caused by this PR (for example, it fails on the base branch too).
 3. The branch merges cleanly into ${pr.baseRef} and isn't stale. Merge the base in only when there are conflicts, when GitHub blocks the merge for being behind (merge state BEHIND), or when origin/${pr.baseRef} is more than 48 hours or 1000 commits ahead of the merge base; otherwise leave it. Merge; don't rebase.
 ${extra ? `\nFocus first on this:\n${extra}\n` : ""}
@@ -55,7 +55,7 @@ Rules:
 - Use conventional commit messages. Don't amend or rebase commits already on the remote.
 - Never merge, enqueue or approve the PR.
 - If the branch has no open PR, show me your plan before you push; otherwise, push without asking.
-- Ask before replying on GitHub.`;
+- Reply on GitHub without asking, except when a human's comment reads as a question for a person to answer, such as one about intent, a product or design decision, or ownership, or one addressed to someone else. Don't answer those yourself: leave the thread open and raise it with me.`;
 }
 
 export function findingsFixPrompt(pr, findings) {
