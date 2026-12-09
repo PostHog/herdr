@@ -6,7 +6,9 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, spaces, panes, terminals, machines, focused, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, setAgentOrder, layout, layoutOptions, appHome, window } from "herdr";
+import { props, spaces, panes, terminals, machines, focused, run, openOverlay, exec, hc, home, readTextFile, theme, shared, setShared, setAgentOrder, layout, appHome, window } from "herdr";
+// Herdr releases before layout options lack this export, and a missing named import fails the whole module.
+import * as herdr from "herdr";
 import { loadEvents, workOf, prsByAgent } from "./agent-links.js";
 
 function find(node, id) {
@@ -466,7 +468,7 @@ export default class SpaceTree extends View {
       })
       .on_mouse_down("right", () => openOverlay({ mod: "space-tree-menu", kind: "popup", width: 200, height: 260, props: { space: s.id } }))
       .child(this.chevron(t, s.id, open, count, top))
-      .child(layoutOptions().space_marks === "color"
+      .child(herdr.layoutOptions?.().space_marks === "color"
         ? h_flex().size(18).flex_none().items_center().justify_center().child(div().size(9).rounded(3).bg(color?.startsWith("#") ? color : t[color] ?? fill))
         : !glyph && avatar
         ? image(avatar).size(18).flex_none().rounded(5)
