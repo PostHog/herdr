@@ -60,9 +60,21 @@ const DETAIL_QUERY = `query($owner: String!, $name: String!, $number: Int!, $aft
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes { __typename
-        ... on CheckRun { name status conclusion detailsUrl isRequired(pullRequestNumber: $number) }
+        ... on CheckRun { name status conclusion detailsUrl startedAt isRequired(pullRequestNumber: $number) }
         ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $number) } } } } } } }
   } } }`;
+
+const CHECKS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { __typename
+        ... on CheckRun { name status conclusion detailsUrl startedAt }
+        ... on StatusContext { context state targetUrl } } } } } } }
+  } } }`;
+
+const CHECK_PAGES = 6;
+const CHECK_CONCURRENCY = 6;
 
 const TRANSIENT = /HTTP 5\d\d|timeout|timed out|EOF|connection reset|something went wrong/i;
 const RATE_LIMITED = /rate limit|abuse detection/i;
@@ -148,22 +160,56 @@ const FAILED = ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "E
 const CANCELLED = ["CANCELLED", "STALE"];
 const RUNNING = ["IN_PROGRESS", "QUEUED", "PENDING", "WAITING", "REQUESTED", "EXPECTED"];
 
+function addToCounts(counts, state, count) {
+  if (!count) return;
+  if (PASSED.includes(state)) counts.passed += count;
+  else if (FAILED.includes(state)) counts.failed += count;
+  else if (RUNNING.includes(state)) counts.inProgress += count;
+  else if (CANCELLED.includes(state)) {
+    counts.cancelled += count;
+    return;
+  } else return;
+  counts.total += count;
+}
+
 export function checkCounts(node) {
   const rollup = node.commits?.nodes?.[0]?.commit?.statusCheckRollup;
   const contexts = rollup?.contexts;
   const counts = { total: 0, passed: 0, failed: 0, inProgress: 0, cancelled: 0, rollup: rollup?.state ?? null };
-  for (const { state, count } of [...(contexts?.checkRunCountsByState ?? []), ...(contexts?.statusContextCountsByState ?? [])]) {
-    if (!count) continue;
-    if (PASSED.includes(state)) counts.passed += count;
-    else if (FAILED.includes(state)) counts.failed += count;
-    else if (RUNNING.includes(state)) counts.inProgress += count;
-    else if (CANCELLED.includes(state)) {
-      counts.cancelled += count;
-      continue;
-    } else continue;
-    counts.total += count;
-  }
+  for (const { state, count } of [...(contexts?.checkRunCountsByState ?? []), ...(contexts?.statusContextCountsByState ?? [])]) addToCounts(counts, state, count);
   return counts;
+}
+
+function checkRow(context) {
+  if (context.__typename === "CheckRun") {
+    return { name: context.name, state: context.status === "COMPLETED" ? context.conclusion ?? "COMPLETED" : context.status, url: context.detailsUrl, startedAt: context.startedAt ?? null, required: context.isRequired };
+  }
+  return { name: context.context, state: context.state, url: context.targetUrl, startedAt: null, required: context.isRequired };
+}
+
+const startedTime = (row) => (row.startedAt ? Date.parse(row.startedAt) : Infinity);
+
+function latestPerName(rows) {
+  const latest = new Map();
+  for (const row of rows) {
+    const kept = latest.get(row.name);
+    if (!kept || startedTime(row) >= startedTime(kept)) latest.set(row.name, row);
+  }
+  return [...latest.values()];
+}
+
+async function fetchCheckRows(repo, number) {
+  const [owner, name] = repo.split("/");
+  const rows = [];
+  let after = null;
+  for (let page = 0; page < CHECK_PAGES; page++) {
+    const data = await graphql(CHECKS_QUERY, { owner, name, number, after });
+    const contexts = data.repository?.pullRequest?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
+    rows.push(...(contexts?.nodes ?? []).map(checkRow));
+    if (!contexts?.pageInfo?.hasNextPage) break;
+    after = contexts.pageInfo.endCursor;
+  }
+  return latestPerName(rows);
 }
 
 function visualReview(node) {
@@ -351,24 +397,21 @@ const STACK_CHECK = "stack-depth / Stack depth";
 export const OWNER_APPROVAL_CHECK = "Owner approval";
 const AWAITING_OWNER = ["FAILURE", "ACTION_REQUIRED"];
 
-async function markOwnerApproval(prs) {
-  const failing = prs.filter((pr) => pr.checks.failed > 0);
-  if (!failing.length) return;
-  const fields = failing.map((pr, index) => {
-    const [owner, name] = pr.repo.split("/");
-    return `p${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${pr.number}) { commits(last: 1) { nodes { commit {
-    checkSuites(first: 100) { nodes { checkRuns(first: 1, filterBy: { checkName: "${OWNER_APPROVAL_CHECK}", checkType: LATEST, conclusions: [${AWAITING_OWNER.join(", ")}] }) {
-    nodes { detailsUrl } } } } } } } } }`;
-  }).join("\n");
-  const data = await graphql(`query { ${fields} }`);
-  failing.forEach((pr, index) => {
-    const suites = data[`p${index}`]?.pullRequest?.commits.nodes[0]?.commit.checkSuites.nodes ?? [];
-    const run = suites.flatMap((suite) => suite.checkRuns.nodes)[0];
-    if (!run) return;
-    pr.checks.failed--;
-    pr.checks.total--;
-    pr.ownerApproval = { url: run.detailsUrl ?? null };
-  });
+const awaitsOwner = (row) => row.name === OWNER_APPROVAL_CHECK && AWAITING_OWNER.includes(row.state);
+
+async function recountFailedChecks(prs) {
+  const queue = prs.filter((pr) => pr.checks.failed > 0);
+  const worker = async () => {
+    for (let pr = queue.shift(); pr; pr = queue.shift()) {
+      const rows = await fetchCheckRows(pr.repo, pr.number);
+      const ownerRow = rows.find(awaitsOwner);
+      const counts = { total: 0, passed: 0, failed: 0, inProgress: 0, cancelled: 0, rollup: pr.checks.rollup };
+      for (const row of rows) if (row !== ownerRow) addToCounts(counts, row.state, 1);
+      pr.checks = counts;
+      if (ownerRow) pr.ownerApproval = { url: ownerRow.url ?? null };
+    }
+  };
+  await Promise.all(Array.from({ length: CHECK_CONCURRENCY }, worker));
 }
 
 async function markStackDepth(prs, trunkRepo) {
@@ -407,7 +450,7 @@ export async function fetchMyPrs(repos, watched, trunkRepo = null, trunk = null,
   const prs = nodes.map((node) => normalizePr(node, viewer));
   const watchedSet = new Set(watched);
   for (const pr of prs) pr.watching = watchedSet.has(`${pr.repo}#${pr.number}`);
-  await markOwnerApproval(prs);
+  await recountFailedChecks(prs);
   if (trunkRepo) await markStackDepth(prs, trunkRepo);
   applyTrunk(prs, trunk);
   return { viewer, prs: attachStacks(prs) };
@@ -571,7 +614,7 @@ export async function fetchReviews(repos, trunk = null, previous = []) {
   const team = await teammates(teams);
   const now = Date.now();
   const prs = nodes.map((node) => normalizePr(node, viewer));
-  await markOwnerApproval(prs);
+  await recountFailedChecks(prs);
   return nodes.map((node, index) => {
     const [pr] = applyTrunk([prs[index]], trunk);
     const requested = (node.reviewRequests?.nodes ?? []).map((request) => request.requestedReviewer).filter(Boolean);
@@ -601,22 +644,17 @@ export async function fetchDetail(pr) {
   let after = null;
   let detail = null;
   const checks = [];
-  for (let page = 0; page < 6; page++) {
+  for (let page = 0; page < CHECK_PAGES; page++) {
     const data = await graphql(DETAIL_QUERY, { owner, name, number: pr.number, after });
     const node = data.repository.pullRequest;
     detail ??= node;
     const contexts = node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
-    for (const check of contexts?.nodes ?? []) {
-      if (check.__typename === "CheckRun") {
-        checks.push({ name: check.name, state: check.status === "COMPLETED" ? check.conclusion ?? "COMPLETED" : check.status, url: check.detailsUrl, required: check.isRequired });
-      } else {
-        checks.push({ name: check.context, state: check.state, url: check.targetUrl, required: check.isRequired });
-      }
-    }
+    checks.push(...(contexts?.nodes ?? []).map(checkRow));
     if (!contexts?.pageInfo?.hasNextPage) break;
     after = contexts.pageInfo.endCursor;
   }
-  const ownerCheck = checks.find((check) => check.name === OWNER_APPROVAL_CHECK && AWAITING_OWNER.includes(check.state));
+  const latest = latestPerName(checks);
+  const ownerCheck = latest.find(awaitsOwner);
   const bucket = (state) => (PASSED.includes(state) ? "passed" : FAILED.includes(state) ? "failed" : CANCELLED.includes(state) ? "cancelled" : "running");
   return {
     body: detail?.body ?? "",
@@ -633,7 +671,7 @@ export async function fetchDetail(pr) {
       comments: (thread.comments?.nodes ?? []).map((comment) => ({ id: comment.id, author: comment.author?.login ?? "ghost", isBot: isBot(comment.author), body: comment.body, createdAt: comment.createdAt, url: comment.url })),
     })),
     ownerApproval: ownerCheck ? { url: ownerCheck.url ?? null } : null,
-    checks: checks.filter((check) => check !== ownerCheck).map((check) => ({ ...check, bucket: bucket(check.state) })).sort((a, b) => ["failed", "running", "passed"].indexOf(a.bucket) - ["failed", "running", "passed"].indexOf(b.bucket) || a.name.localeCompare(b.name)),
+    checks: latest.filter((check) => check !== ownerCheck).map((check) => ({ ...check, bucket: bucket(check.state) })).sort((a, b) => ["failed", "running", "passed"].indexOf(a.bucket) - ["failed", "running", "passed"].indexOf(b.bucket) || a.name.localeCompare(b.name)),
   };
 }
 
