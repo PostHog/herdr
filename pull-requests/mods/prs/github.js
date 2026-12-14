@@ -349,6 +349,7 @@ async function searchAll(query, q, maxPages) {
 
 const STACK_CHECK = "stack-depth / Stack depth";
 export const OWNER_APPROVAL_CHECK = "Owner approval";
+const AWAITING_OWNER = ["FAILURE", "ACTION_REQUIRED"];
 
 async function markOwnerApproval(prs) {
   const failing = prs.filter((pr) => pr.checks.failed > 0);
@@ -356,16 +357,10 @@ async function markOwnerApproval(prs) {
   const fields = failing.map((pr, index) => {
     const [owner, name] = pr.repo.split("/");
     return `p${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${pr.number}) { commits(last: 1) { nodes { commit {
-    checkSuites(first: 100) { nodes { checkRuns(first: 1, filterBy: { checkName: "${OWNER_APPROVAL_CHECK}", checkType: LATEST, conclusions: [FAILURE, ACTION_REQUIRED] }) {
+    checkSuites(first: 100) { nodes { checkRuns(first: 1, filterBy: { checkName: "${OWNER_APPROVAL_CHECK}", checkType: LATEST, conclusions: [${AWAITING_OWNER.join(", ")}] }) {
     nodes { detailsUrl } } } } } } } } }`;
   }).join("\n");
-  let data;
-  try {
-    data = await graphql(`query { ${fields} }`);
-  } catch (error) {
-    if (error instanceof RateLimited) throw error;
-    return;
-  }
+  const data = await graphql(`query { ${fields} }`);
   failing.forEach((pr, index) => {
     const suites = data[`p${index}`]?.pullRequest?.commits.nodes[0]?.commit.checkSuites.nodes ?? [];
     const run = suites.flatMap((suite) => suite.checkRuns.nodes)[0];
@@ -621,7 +616,7 @@ export async function fetchDetail(pr) {
     if (!contexts?.pageInfo?.hasNextPage) break;
     after = contexts.pageInfo.endCursor;
   }
-  const ownerCheck = checks.find((check) => check.name === OWNER_APPROVAL_CHECK && FAILED.includes(check.state));
+  const ownerCheck = checks.find((check) => check.name === OWNER_APPROVAL_CHECK && AWAITING_OWNER.includes(check.state));
   const bucket = (state) => (PASSED.includes(state) ? "passed" : FAILED.includes(state) ? "failed" : CANCELLED.includes(state) ? "cancelled" : "running");
   return {
     body: detail?.body ?? "",
