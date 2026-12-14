@@ -230,6 +230,7 @@ export function statusPill(pr) {
   if (c.failed > 0 && pr.mergeState !== "UNSTABLE") return { label: `${c.failed}/${c.total} failing`, tone: "bad" };
   if (c.inProgress > 0) return { label: `${c.inProgress}/${c.total} running`, tone: "run" };
   if (c.failed > 0) return { label: `${c.failed} non-required`, tone: "warn" };
+  if (pr.ownerApproval) return { label: "Owner approval", tone: "warn" };
   if (pr.mergeState === "BEHIND") return { label: "Behind", tone: "warn" };
   if (pr.mergeState === "BLOCKED") return pr.reviewDecision === "APPROVED" ? { label: "Protected", tone: "muted" } : { label: "Review", tone: "warn" };
   if (pr.mergeState === "UNKNOWN" && c.total === 0) return { label: "—", tone: "dim" };
@@ -237,11 +238,11 @@ export function statusPill(pr) {
 }
 
 export function needsReview(pr) {
-  return !pr.isDraft && pr.reviewDecision === "REVIEW_REQUIRED";
+  return !pr.isDraft && (pr.reviewDecision === "REVIEW_REQUIRED" || Boolean(pr.ownerApproval));
 }
 
 export function readyToMerge(pr) {
-  if (pr.isDraft || pr.queue?.active || pr.stackDepth) return false;
+  if (pr.isDraft || pr.queue?.active || pr.stackDepth || pr.ownerApproval) return false;
   if (pr.checks.inProgress > 0 || pr.reviewDecision === "REVIEW_REQUIRED") return false;
   if (pr.mergeable === "CONFLICTING" || pr.reviewDecision === "CHANGES_REQUESTED") return false;
   return ["CLEAN", "UNSTABLE", "HAS_HOOKS", "BLOCKED", "UNKNOWN"].includes(pr.mergeState) && !(pr.checks.failed > 0 && pr.mergeState !== "UNSTABLE");
@@ -347,6 +348,33 @@ async function searchAll(query, q, maxPages) {
 }
 
 const STACK_CHECK = "stack-depth / Stack depth";
+export const OWNER_APPROVAL_CHECK = "Owner approval";
+
+async function markOwnerApproval(prs) {
+  const failing = prs.filter((pr) => pr.checks.failed > 0);
+  if (!failing.length) return;
+  const fields = failing.map((pr, index) => {
+    const [owner, name] = pr.repo.split("/");
+    return `p${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${pr.number}) { commits(last: 1) { nodes { commit {
+    checkSuites(first: 100) { nodes { checkRuns(first: 1, filterBy: { checkName: "${OWNER_APPROVAL_CHECK}", checkType: LATEST, conclusions: [FAILURE, ACTION_REQUIRED] }) {
+    nodes { detailsUrl } } } } } } } } }`;
+  }).join("\n");
+  let data;
+  try {
+    data = await graphql(`query { ${fields} }`);
+  } catch (error) {
+    if (error instanceof RateLimited) throw error;
+    return;
+  }
+  failing.forEach((pr, index) => {
+    const suites = data[`p${index}`]?.pullRequest?.commits.nodes[0]?.commit.checkSuites.nodes ?? [];
+    const run = suites.flatMap((suite) => suite.checkRuns.nodes)[0];
+    if (!run) return;
+    pr.checks.failed--;
+    pr.checks.total--;
+    pr.ownerApproval = { url: run.detailsUrl ?? null };
+  });
+}
 
 async function markStackDepth(prs, trunkRepo) {
   const lone = prs.filter((pr) => pr.repo === trunkRepo && pr.checks.failed === 1);
@@ -384,6 +412,7 @@ export async function fetchMyPrs(repos, watched, trunkRepo = null, trunk = null,
   const prs = nodes.map((node) => normalizePr(node, viewer));
   const watchedSet = new Set(watched);
   for (const pr of prs) pr.watching = watchedSet.has(`${pr.repo}#${pr.number}`);
+  await markOwnerApproval(prs);
   if (trunkRepo) await markStackDepth(prs, trunkRepo);
   applyTrunk(prs, trunk);
   return { viewer, prs: attachStacks(prs) };
@@ -546,8 +575,10 @@ export async function fetchReviews(repos, trunk = null, previous = []) {
   const [teams] = await Promise.all([viewerTeams(orgs, viewer), fillMergeStates(nodes.filter((node) => !node.isDraft), knownMergeStates(previous))]);
   const team = await teammates(teams);
   const now = Date.now();
-  return nodes.map((node) => {
-    const [pr] = applyTrunk([normalizePr(node, viewer)], trunk);
+  const prs = nodes.map((node) => normalizePr(node, viewer));
+  await markOwnerApproval(prs);
+  return nodes.map((node, index) => {
+    const [pr] = applyTrunk([prs[index]], trunk);
     const requested = (node.reviewRequests?.nodes ?? []).map((request) => request.requestedReviewer).filter(Boolean);
     const direct = requested.some((reviewer) => reviewer.__typename === "User" && reviewer.login?.toLowerCase() === viewer.toLowerCase());
     const viaTeams = requested.filter((reviewer) => reviewer.__typename === "Team" && teams.has(reviewer.combinedSlug)).map((reviewer) => reviewer.combinedSlug);
@@ -590,6 +621,7 @@ export async function fetchDetail(pr) {
     if (!contexts?.pageInfo?.hasNextPage) break;
     after = contexts.pageInfo.endCursor;
   }
+  const ownerCheck = checks.find((check) => check.name === OWNER_APPROVAL_CHECK && FAILED.includes(check.state));
   const bucket = (state) => (PASSED.includes(state) ? "passed" : FAILED.includes(state) ? "failed" : CANCELLED.includes(state) ? "cancelled" : "running");
   return {
     body: detail?.body ?? "",
@@ -605,7 +637,8 @@ export async function fetchDetail(pr) {
       isBot: isBot(thread.comments?.nodes?.[0]?.author),
       comments: (thread.comments?.nodes ?? []).map((comment) => ({ id: comment.id, author: comment.author?.login ?? "ghost", isBot: isBot(comment.author), body: comment.body, createdAt: comment.createdAt, url: comment.url })),
     })),
-    checks: checks.map((check) => ({ ...check, bucket: bucket(check.state) })).sort((a, b) => ["failed", "running", "passed"].indexOf(a.bucket) - ["failed", "running", "passed"].indexOf(b.bucket) || a.name.localeCompare(b.name)),
+    ownerApproval: ownerCheck ? { url: ownerCheck.url ?? null } : null,
+    checks: checks.filter((check) => check !== ownerCheck).map((check) => ({ ...check, bucket: bucket(check.state) })).sort((a, b) => ["failed", "running", "passed"].indexOf(a.bucket) - ["failed", "running", "passed"].indexOf(b.bucket) || a.name.localeCompare(b.name)),
   };
 }
 
