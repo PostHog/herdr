@@ -37,7 +37,7 @@ Laid out for a vertical monitor; works on a wide one too. [README.md](README.md)
 - The panel sizes itself to the rows of cards.
 
 ### Devboxes (`mods/squirrel-panel/devboxes.js`)
-One row per PostHog devbox: status, instance type and region, time until it auto-stops, the folder synced to it with the panes working in that folder (click one to go to it), whether the PostHog app is up, and a Stop or Start button. The button runs `hogli devbox:stop` / `devbox:start` from your PostHog checkout in `squirrel-topbar`; while it runs the status chip counts up (`stopping 12s`), the boxes are re-read every 10 seconds, and a toast reports the result. A failure shows hogli's last line under the row. `squirrel-topbar/devboxes.js` reads the boxes every minute with the `coder` and `mutagen` binaries that `hogli devbox:setup` installs in `~/.hogli/bin`. Without them the tab says so.
+One row per PostHog devbox: status, instance type and region, time until it auto-stops, the folder synced to it with the panes working in that folder (click one to go to it), whether the PostHog app is up, and a Stop or Start button. The button runs `hogli devbox:stop` / `devbox:start` from your PostHog checkout in `squirrel-topbar`; while it runs the status chip counts up (`stopping 12s`), the boxes are re-read every 10 seconds, and a toast reports the result. A failure shows hogli's last line under the row. `squirrel-topbar/devboxes.js` reads the boxes every minute with `coder` and `mutagen`. `hogli devbox:setup` installs `mutagen` in `~/.hogli/bin`, and installs `coder` there only when none is on PATH, so `coder` is tried in `~/.hogli/bin`, then `/opt/homebrew/bin`, `/usr/local/bin` and PATH. Without it the tab says so.
 
 ### Reviews (`mods/squirrel-panel/reviews.js`)
 
