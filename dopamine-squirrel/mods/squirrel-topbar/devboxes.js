@@ -14,6 +14,11 @@ const ACTION_LIMIT_MS = 15 * 60 * 1000;
 
 const SYNC_LIST = 'MUTAGEN_SSH_PATH="$HOME/.hogli/mutagen-ssh-shim" "$HOME/.hogli/bin/mutagen" sync list --template "{{json .}}"';
 
+// `hogli devbox:setup` installs coder into ~/.hogli/bin only when none is on PATH already.
+// Herdr's PATH may lack Homebrew's folders, so those are tried by full path before bare `coder`.
+const coderCandidates = () => [`${home()}/.hogli/bin/coder`, "/opt/homebrew/bin/coder", "/usr/local/bin/coder", "coder"];
+const isMissing = (r) => /no such file|not found|ENOENT/i.test(r?.stderr ?? "");
+
 const parse = (text, fallback) => { try { return JSON.parse(text); } catch { return fallback; } };
 
 function boxOf(w, syncs) {
@@ -45,11 +50,14 @@ export async function fetchDevboxes() {
   if (checking()) return;
   const prev = shared(DEVBOXES) ?? {};
   setShared(DEVBOXES, { ...prev, loading: true });
-  const coder = await exec(`${home()}/.hogli/bin/coder`, ["list", "--output", "json"], { timeout: 30000 })
-    .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+  let coder = null;
+  for (const bin of coderCandidates()) {
+    coder = await exec(bin, ["list", "--output", "json"], { timeout: 30000 })
+      .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+    if (!isMissing(coder)) break;
+  }
   if (coder.code !== 0) {
-    const missing = /no such file|not found|ENOENT/i.test(coder.stderr ?? "");
-    setShared(DEVBOXES, { ...prev, loading: false, error: missing ? "Devboxes aren't set up here. Run hogli devbox:setup." : (coder.stderr ?? "").trim().split("\n").at(-1) || "coder list failed" });
+    setShared(DEVBOXES, { ...prev, loading: false, error: isMissing(coder) ? "Devboxes aren't set up here. Run hogli devbox:setup." : (coder.stderr ?? "").trim().split("\n").at(-1) || "coder list failed" });
     return;
   }
   const list = await exec("/bin/sh", ["-c", SYNC_LIST], { timeout: 15000 }).catch(() => null);
