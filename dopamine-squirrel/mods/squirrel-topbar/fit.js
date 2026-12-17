@@ -12,7 +12,7 @@ export const SHUT_ROWS = 3;
 const HEADER = 30, PAD = 10.6, FRAMES = 12, FRAME_MS = 16, UNDO_MS = 5000;
 const ease = (x) => 1 - Math.pow(1 - x, 3);
 const known = {};
-let busy = false, last = null;
+let busy = false, moving = false, last = null;
 
 // The core's row count for the pane's terminal. A pane's scroll length doesn't follow its height, so an
 // open pane could read as shrunk to its header and be left out.
@@ -33,7 +33,9 @@ async function measure(column) {
   const cell = rowPx();
   return Promise.all(column.map(async (p) => {
     const r = await rows(p), k = known[p.pane];
-    if (k && k.rows === r) return k.px;
+    // The rows read just after a resize can still be the old ones, so a remembered size only counts when it
+    // agrees with the rows on whether the pane is shut.
+    if (k && k.rows === r && (k.px <= HEADER + 5) === (r <= SHUT_ROWS)) return k.px;
     // A pane showing 3 lines or fewer looks shut: a laptop lid or a monitor change can nudge a pane that
     // was shrunk to its header open by a line or two. It counts as shut, and the next key puts it back to 30.
     return r <= SHUT_ROWS ? HEADER : HEADER + PAD + (r + 0.5) * cell;
@@ -61,6 +63,43 @@ async function animate(cx, column, filler, from, to) {
   await cx.sleep(250);
   const after = await Promise.all(column.map(rows));
   column.forEach((p, i) => { known[p.pane] = { px: Math.round(i === filler ? rest : to[i]), rows: after[i] }; });
+}
+
+// cmd-alt-shift-up / -down: the focused pane trades places with its neighbour and each keeps its own
+// height. Herdr's own swap leaves the heights with the slots, so an open pane moved past a shut one shuts.
+let moves = [];
+export function movePane(direction, cx) {
+  // Presses that land while one is still moving queue up, so a quick double tap moves two places.
+  moves.push(direction);
+  if (busy) { if (!moving) moves = []; return; }
+  busy = moving = true;
+  cx.spawn(async (cx) => {
+    try {
+      const tab = spaces().find((s) => s.active)?.tabs?.find((t) => t.active)?.id;
+      const column = panes().filter((p) => p.tab === tab);
+      let at = column.findIndex((p) => p.focused);
+      if (at < 0 || column[at].zoomed) return;
+      // A pane keeps its id and its height when it moves, so both are read once. panes() can still show the
+      // old order for a moment after a swap, so where the pane is now is counted here, not read back.
+      const me = column[at].pane, px = await measure(column), shut = (v) => v <= HEADER + 5;
+      const open = px.filter((v) => !shut(v)), unit = Math.max(1, Math.min(...open));
+      for (;;) {
+        while (moves.length) {
+          const direction = moves.shift(), to = at + (direction === "up" ? -1 : 1);
+          if (to < 0 || to >= column.length) continue;
+          run("pane.swap", { pane: me, direction });
+          at = to;
+          if (open.length) column.forEach((p, i) => run("layout.resize", shut(px[i]) ? { id: p.pane, px: HEADER } : { id: p.pane, weight: Math.max(1, px[i]) / unit }));
+          await cx.sleep(30);
+        }
+        await cx.sleep(250);
+        if (!moves.length) break;
+      }
+      last = null;
+      const after = await Promise.all(column.map(rows));
+      column.forEach((p, i) => { known[p.pane] = { px: Math.round(px[i]), rows: after[i] }; });
+    } finally { busy = moving = false; moves = []; }
+  });
 }
 
 export function fitPanes(mode, cx) {

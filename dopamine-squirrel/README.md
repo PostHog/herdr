@@ -16,11 +16,19 @@ The clock lists Claude panes you closed in the last 7 days. Click one to resume 
 
 A bell for reminders: `cmd-shift-r`, type "monday 8am review the deploy PR" and Claude reads the time and task. Tick "Use this conversation" and it pulls what the task needs from the Claude pane you're in. Nothing saves until you confirm. When one comes due you get a toast and a Mac notification, and Start opens Claude with the task typed in. Reminders are in `data/squirrel/reminders.json`, so a force quit can't lose them.
 
+The coffee cup keeps your Mac awake: click it on and off, right-click for a timer (macOS `caffeinate`).
+
 ## Pane headers
 
 ![Pane headers](screenshots/pane-headers.png)
 
-Each Claude pane shows its account's dragon, model and effort. Click the dragon to move that conversation to your other account, same history. A collapsed pane with a reply you haven't opened gets a glowing Unread chip. Work Claude left running in the background shows as quiet text ("1 shell in background"), so the spinner only means it's replying.
+Each Claude pane shows its account's dragon, model and effort. Click the dragon to move that conversation to your other account, same history. It asks first, because the whole conversation is copied to that account. Antigravity (blue) and Codex (orange) panes get a dragon too, but can't move. A collapsed pane with a reply you haven't opened gets a glowing Unread chip. Work Claude left running in the background shows as quiet text ("1 shell in background"), so the spinner only means it's replying.
+
+## New pane · `cmd-t`
+
+![Which agent?](screenshots/new-pane.png)
+
+Pick an account with 1, 2… or Enter for the last one.
 
 ## Running agents · `cmd-1`
 
@@ -36,7 +44,9 @@ Your PostHog devboxes: running or stopped, when each auto-stops, which folder is
 
 ![Reviews](screenshots/reviews.png)
 
-PRs waiting on you. ✅ hides one for good, 👀 hides it until it changes; both stay faint until you click them, and a watched PR that comes back gets an amber ring around its 👀. **CC** opens Claude on the PR for a deep review with a short answer: what it does, what it means for you, and any bugs it checked against the code. A second click resumes your last review of it. Clear the queue for confetti.
+![Which review?](screenshots/review-pick.png)
+
+PRs waiting on you. ✅ hides one for good, 👀 hides it until it changes; both stay faint until you click them, and a watched PR that comes back gets an amber ring around its 👀. **CC** opens Claude on the PR for a deep review with a short answer: what it does, what it means for you, and any bugs it checked against the code. It asks **Grill** (the deep one) or **Soft** (a quick read) and which account first. A second click resumes your last review of it. Clear the queue for confetti.
 
 A PR that asked you or your team stays here after you comment or request changes, until you approve it. It gets `↻ new commits` when the author pushes after your review. A team PR also stays after a teammate reviews it, until you approve it, tick it off or it closes.
 
@@ -66,6 +76,7 @@ Your open PRs in any repo, the Trunk merge queue, and what merged this week, wit
 | `cmd-w` | Close a pane (asks first) |
 | `cmd-a` | The selected pane fills its column; the others shrink to their header |
 | `cmd-s` / `cmd-shift-s` | Only the panes above / below shrink; the selected pane takes their space |
+| `cmd-alt-shift-up` / `cmd-alt-shift-down` | Move the selected pane up or down; every pane keeps its height |
 | `cmd-shift-a` | Open panes (and the selected one) get equal heights. A pane showing 3 lines or fewer counts as shrunk |
 | Same key within 5 s | Undo the last of those four |
 | `cmd-shift-r` | Add a reminder in plain words |
@@ -78,7 +89,8 @@ These assume Jake's setup. Change them in `~/.config/herdr-app/squirrel.json`, o
 - **Standup button:** Jake's `standup` skill from the PostHog MCP, in his second Claude subscription.
 - **CC review button:** Jake's `explaining-prs` and `reviewing-code-deeply` skills from the PostHog MCP.
 - **Merge queue:** PostHog's Trunk queue and a `PostHog/posthog` checkout.
-- **Plan limits:** Jake's two Claude subscriptions.
+- **Plan limits:** Jake's two Claude subscriptions, plus Antigravity and Codex when they're in `~/.local/bin`. New panes offer those two only when they're installed.
+- **Sprint plan row in Reviews:** the open issue labelled `sprint` in `sprintRepo`, until someone on your team comments on it.
 - **Cloud-task PRs in My PRs:** PostHog cloud tasks, read with your `posthog-cli login`.
 
 ---
@@ -92,6 +104,8 @@ Setting this up or taking a part of it? [RECIPE.md](RECIPE.md) has setup, every 
 | Top bar | `mods/squirrel-topbar/main.js` |
 | GitHub fetching (every 5 min, all repos) | `mods/squirrel-topbar/github.js` |
 | PRs from PostHog cloud tasks | `mods/squirrel-topbar/cloud.js` |
+| Coffee cup | `mods/squirrel-topbar/caffeine.js`, `mods/squirrel-caffeine-menu/` |
+| Grill or Soft | `mods/squirrel-review-pick/`, `mods/squirrel-review-fx/` |
 | Neon glow | `mods/squirrel-topbar/glow.js` |
 | Agent cards, context %, cost | `mods/squirrel-panel/agents.js`, `statusline.sh` |
 | Plan limits (`/usage` every 3 min) | `mods/squirrel-panel/usage.js` |

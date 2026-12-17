@@ -2,13 +2,25 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, updates, nextCommand, home, hc, exec, appHome, notify, focused } from "herdr";
 import { fetchGh, GH_EVERY_MS, myPrsChanged } from "./github.js";
+import { caffeinated, setCaffeinated, left } from "./caffeine.js";
 import { fetchDevboxes, devboxAction, DEVBOXES_EVERY_MS } from "./devboxes.js";
 import { tagReviews } from "./triage-ai.js";
 import { glow } from "./glow.js";
-import { fitPanes } from "./fit.js";
+import { fitPanes, movePane } from "./fit.js";
 import { switchAccount, otherProfile } from "./switch.js";
 import { refresh as refreshReminders, addReminder, updateReminder, tickHerdr, parseReminder, readTranscript, LIST as REMINDERS } from "./reminders.js";
-import { loadSettings, squirrelSettings } from "./settings.js";
+import { loadSettings, loadClis, squirrelSettings, CLIS } from "./settings.js";
+
+// Antigravity on the Google AI Ultra plan: the third choice wherever a Claude pane asks which subscription.
+const AGY = "agy", GEMINI_MODEL = "gemini-4-neon-high";
+const AGY_PROFILE = { name: "Antigravity", configDir: AGY, sub: "Gemini 4 Neon · high", tone: 2 };
+const agyBin = () => `${home()}/.local/bin/agy`;
+// A new pane always starts on this model and effort. Without the flags Claude starts on whatever
+// model was picked last, at the effort last used with it.
+const CLAUDE_FLAGS = ["--model", "claude-opus-5-5", "--effort", "high"];
+// Codex on the OpenAI plan: offered for a new pane only.
+const CODEX = "codex", CODEX_MODEL = "gpt-6.3-astra", CODEX_EFFORT = "high";
+const CODEX_PROFILE = { name: "Codex", configDir: CODEX, sub: "GPT-6.3 Astra · high", tone: 3 };
 
 // A WATCH triage mark ({at, watch}) lets a PR back in on new commits, a new comment or a re-request.
 function cameBack(p, mark) {
@@ -41,7 +53,7 @@ function belowBar(width) {
 
 export default class SquirrelTopbar extends View {
   init(_props, cx) {
-    cx.spawn(async (cx) => { for (;;) { await loadSettings().catch(() => null); await fetchGh(cx); await cx.sleep(GH_EVERY_MS); } });
+    cx.spawn(async (cx) => { for (;;) { await loadSettings().catch(() => null); await loadClis(); await fetchGh(cx); await cx.sleep(GH_EVERY_MS); } });
     // Tags new team review requests and new commits a few at a time, in parallel (triage-ai.js).
     cx.spawn(async (cx) => { for (;;) { await cx.sleep(15000); await tagReviews().catch(() => null); } });
     cx.spawn(async (cx) => { for (;;) { await fetchDevboxes().catch(() => null); await cx.sleep(DEVBOXES_EVERY_MS); } });
@@ -51,7 +63,11 @@ export default class SquirrelTopbar extends View {
       for (;;) {
         await cx.sleep(60);
         const pick = shared("squirrel.account-pick");
-        if (this.awaiting && pick?.req === this.awaiting.req) { const go = this.awaiting.launch; this.awaiting = null; go(accountEnv(pick.configDir), cx); }
+        if (this.awaiting && pick?.req === this.awaiting.req) {
+          const { launch, gemini, codex } = this.awaiting;
+          this.awaiting = null;
+          if (pick.configDir === AGY) gemini?.(cx); else if (pick.configDir === CODEX) codex?.(cx); else launch(accountEnv(pick.configDir), cx);
+        }
       }
     });
     // Reminders: anything that came due while Herdr was closed shows at start, then every 30 seconds (reminders.js).
@@ -67,6 +83,26 @@ export default class SquirrelTopbar extends View {
     });
     // squirrel.json edits show up within 30 seconds.
     cx.spawn(async (cx) => { for (;;) { await cx.sleep(30000); await loadSettings(); } });
+    // The cup follows caffeinate itself, so it goes empty if the process is killed elsewhere. Only menu picks
+    // made after this start count: the last one stays in shared state across restarts.
+    this.caffeineAsk = shared("squirrel.caffeine-for")?.at;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        // A click while this check runs wins: its own result is newer.
+        const seen = this.cupTurns ?? 0, state = await caffeinated();
+        if (seen === (this.cupTurns ?? 0) && (state.on !== this.caffeine || state.until !== this.caffeineUntil)) {
+          this.caffeine = state.on; this.caffeineUntil = state.until; cx.notify();
+        }
+        // A pick from the right-click menu (squirrel-caffeine-menu).
+        const want = shared("squirrel.caffeine-for");
+        if (want && want.at !== this.caffeineAsk) { this.caffeineAsk = want.at; this.toggleCup(cx, want.off ? false : true, want.seconds); }
+        const ends = this.caffeineUntil ? this.caffeineUntil - Date.now() + 1500 : Infinity;
+        for (let waited = 0; waited < Math.min(30000, Math.max(500, ends)); waited += 250) {
+          await cx.sleep(250);
+          if (shared("squirrel.caffeine-for")?.at !== this.caffeineAsk) break;
+        }
+      }
+    });
     cx.spawn(async (cx) => { for (;;) { await cx.sleep(50); cx.notify(); } });
     // cmd-w lands here: closing a pane asks first, so a stray keypress never kills an agent.
     cx.spawn(async () => {
@@ -77,25 +113,30 @@ export default class SquirrelTopbar extends View {
         if (c === "devbox_stop" || c === "devbox_start") devboxAction(c.slice("devbox_".length)).catch(() => null);
         // From a key or `do`: a centred dialog, since a popup opens at the click.
         if (c === "reopen" || c?.name === "reopen") openOverlay({ mod: "squirrel-reopen", kind: "dialog", width: 460, height: 380 });
-        if (c === "fact_check" || c?.name === "fact_check") this.withAccount(null, (env, cx) => this.factCheck(cx, env));
+        if (c === "fact_check" || c?.name === "fact_check") this.withAccount(null, (env, cx) => this.factCheck(cx, env), (cx) => this.factCheck(cx, null));
         // cmd-t and cmd-shift-d: Claude in a pane below, on the subscription picked, then a shell when it exits.
         if (c === "new_claude" || c?.name === "new_claude")
-          this.withAccount(null, (env) => run("pane.split", { direction: "down", argv: ["/bin/sh", "-c", '"$@"; exec "$SHELL" -l', "sh", ...env, "claude"] }));
+          this.withAccount(null, (env) => run("pane.split", { direction: "down", argv: ["/bin/sh", "-c", '"$@"; exec "$SHELL" -l', "sh", ...env, "claude", ...CLAUDE_FLAGS] }), () => this.newGemini(), () => this.newCodex());
         for (const v of ["agents", "devboxes", "reviews", "mine"]) {
           if (c === `show_${v}` || c?.name === `show_${v}`) { setShared("squirrel.view", v); run("layout.show", { id: "agents-panel" }); }
+        }
+        if (c === "caffeine" || c?.name === "caffeine") {
+          this.toggleCup(cx);
         }
         if (c === "fit_only" || c?.name === "fit_only") fitPanes("only", cx);
         if (c === "fit_above" || c?.name === "fit_above") fitPanes("above", cx);
         if (c === "fit_even" || c?.name === "fit_even") fitPanes("even", cx);
         if (c === "fit_below" || c?.name === "fit_below") fitPanes("below", cx);
+        if (c === "move_up" || c?.name === "move_up") movePane("up", cx);
+        if (c === "move_down" || c?.name === "move_down") movePane("down", cx);
         // A click on a pane header's dragon asks first, then moves that pane's conversation (switch.js).
         if (c === "switch_ask" || c?.name === "switch_ask") this.askSwitch();
         if (c === "switch_account" || c?.name === "switch_account") {
           const terminal = this.switchTerminal;
           this.switchTerminal = null;
           cx.spawn(async (cx) => {
-            const why = await switchAccount(terminal, squirrelSettings().claudeProfiles ?? [], cx).catch((e) => String(e?.message ?? e));
-            if (why) notify({ title: "Couldn't move the conversation", body: why, level: "error" });
+            const why = await switchAccount(terminal, squirrelSettings().claudeProfiles ?? []).catch((e) => String(e?.message ?? e));
+            if (why) notify({ title: "Couldn't move the conversation", body: why, level: "error", timeout: 0 });
           });
         }
         if (c === "remind" || c?.name === "remind") this.openRemind(cx);
@@ -176,6 +217,51 @@ export default class SquirrelTopbar extends View {
       .when(due > 0, (el) => el.child(div().px(5).h(16).flex().items_center().rounded(8).bg(t.blocked).text_color(t.background).text_size(10.5).font_semibold().child(String(due))));
   }
 
+  toggleCup(cx, want = !this.caffeine, seconds = null) {
+    const on = want, turn = (this.cupTurns = (this.cupTurns ?? 0) + 1);
+    if (on !== Boolean(this.caffeine)) this.cupAnim = { on, at: Date.now() };
+    this.caffeine = on;
+    this.caffeineUntil = on && seconds ? Date.now() + seconds * 1000 : null;
+    cx.spawn(async (cx) => {
+      const real = await setCaffeinated(on, seconds);
+      if (turn === this.cupTurns) { this.caffeine = real.on; this.caffeineUntil = real.until; }
+      cx.notify();
+      await cx.sleep(700);
+      if (turn === this.cupTurns) this.cupAnim = null;
+      cx.notify();
+    });
+  }
+
+  // The coffee cup: coffee pours in with a hop when turned on, drains when turned off, and steams while on.
+  // The bar already redraws every 50 ms, so this is drawn from the clock rather than with native motion.
+  cup(t, stop) {
+    const on = Boolean(this.caffeine), now = Date.now(), CUP = "#d6a46a", COFFEE = "#6b3d17", CREMA = "#c58b4e";
+    const since = this.cupAnim ? (now - this.cupAnim.at) / 1000 : 9;
+    const k = Math.min(1, since / (this.cupAnim?.on ? 0.55 : 0.35)), ease = 1 - Math.pow(1 - k, 3);
+    const level = this.cupAnim ? (this.cupAnim.on ? ease : 1 - ease) : on ? 1 : 0;
+    const hop = this.cupAnim?.on && since < 0.35 ? -Math.sin((since / 0.35) * Math.PI) * 3.5 : 0;
+    const X = 4, Y = 3.5 + hop, fill = 5.6 * level;
+    const wisps = on && level > 0.8 ? [0, 1, 2].map((i) => {
+      const period = 1.5 + i * 0.25, ph = ((now / 1000 + i * 0.53) % period) / period;
+      const alpha = Math.sin(ph * Math.PI) * 0.85;
+      return svg("mods/squirrel-topbar/steam.svg").absolute().w(5).h(8)
+        .left(X + 4.2 + i * 2.6 + Math.sin(ph * 6.3 + i) * 0.9).top(Y + 3 - ph * 7).text_color(t.foreground).opacity(alpha);
+    }) : [];
+    return div().id("caffeine").size(26).flex_none().relative().rounded(6).hover((s) => s.bg(t.hover))
+      .tooltip(on ? (this.caffeineUntil ? `Keeping the Mac awake for ${left(this.caffeineUntil)} more. Click to let it sleep, right-click to change` : "Keeping the Mac awake. Click to let it sleep, right-click for a timer") : "Keep the Mac awake. Right-click for a timer")
+      .on_mouse_down("left", stop)
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "squirrel-caffeine-menu", kind: "popup", width: 200, height: on ? 214 : 184, props: { on } }); })
+      .on_click((_e, cx) => {
+        this.toggleCup(cx);
+      })
+      .when(fill > 0.2, (el) => el.child(div().absolute().left(X + 3.7).top(Y + 14.3 - fill).w(7.6).h(fill).rounded_b(3).bg(COFFEE)
+        .child(div().w_full().h(Math.min(1.2, fill)).bg(CREMA))))
+      .child(svg("mods/squirrel-topbar/cup-empty.svg").absolute().left(X).top(Y).size(18).text_color(on || level > 0 ? CUP : t.dim))
+      .children(wisps)
+      .when(on && Boolean(this.caffeineUntil), (el) => el.child(div().absolute().left(-6).top(Y + 15.5).w(38).flex().justify_center()
+        .text_size(8.5).line_height("10px").text_color(t.dim).opacity(0.8).child(left(this.caffeineUntil).replace(" ", ""))));
+  }
+
   ghBadge(t, stop) {
     const gh = shared("squirrel.github") ?? {};
     const triaged = shared("squirrel.triaged") ?? {};
@@ -228,6 +314,15 @@ export default class SquirrelTopbar extends View {
     }
   }
 
+  // Antigravity's CLI on the Google AI Ultra plan. squirrel-panel reads its model for the pane header.
+  newGemini() {
+    run("pane.split", { direction: "down", argv: ["/bin/sh", "-c", '"$@"; exec "$SHELL" -l', "sh", agyBin(), "--model", GEMINI_MODEL] });
+  }
+
+  newCodex() {
+    run("pane.split", { direction: "down", argv: ["/bin/sh", "-c", '"$@"; exec "$SHELL" -l', "sh", `${home()}/.local/bin/codex`, "-m", CODEX_MODEL, "-c", `model_reasoning_effort="${CODEX_EFFORT}"`] });
+  }
+
   askSwitch() {
     // Only the pane whose dragon was just clicked, never a guess at which pane was meant.
     const clicked = shared("squirrel.switch-target"), profiles = squirrelSettings().claudeProfiles ?? [];
@@ -235,9 +330,9 @@ export default class SquirrelTopbar extends View {
     const from = profiles[(shared("squirrel.terminal-claude")?.[this.switchTerminal]?.account ?? 0) - 1];
     const to = from && otherProfile(from.configDir, profiles);
     if (!to) return notify({ title: "Couldn't move the conversation", body: "Couldn't tell which subscription this pane is on.", level: "error" });
-    openOverlay({ mod: "confirm", kind: "dialog", width: 380, height: 190, props: {
+    openOverlay({ mod: "confirm", kind: "dialog", width: 380, height: 210, props: {
       title: `Move this conversation to ${to.name}?`,
-      detail: `Claude restarts in this pane on ${to.name}, with the same history, model and effort. Anything typed but not sent is lost.`,
+      detail: `Claude restarts in this pane on ${to.name}, with the same history, model and effort. The whole conversation is copied to that account. Anything typed but not sent is lost.`,
       command: { name: "squirrel-topbar.switch_account" } } });
   }
 
@@ -248,12 +343,14 @@ export default class SquirrelTopbar extends View {
   // images included (clipboard.js).
   // Every Claude pane started here asks which subscription first (squirrel-account), unless only one is
   // set up in claudeProfiles. `at` places it under a button; a key or `do` gets a centred dialog.
-  withAccount(at, launch) {
-    const profiles = (squirrelSettings().claudeProfiles ?? []).filter((p) => p.configDir);
+  // `gemini` and `codex` (optional) launch the Antigravity and Codex versions and add them as the last choices, when installed.
+  withAccount(at, launch, gemini, codex) {
+    const claudes = (squirrelSettings().claudeProfiles ?? []).filter((p) => p.configDir);
+    const profiles = [...claudes, ...(gemini && shared(CLIS)?.agy ? [AGY_PROFILE] : []), ...(codex && shared(CLIS)?.codex ? [CODEX_PROFILE] : [])];
     const req = `${Date.now()}-${Math.random()}`;
-    this.awaiting = { req, launch };
+    this.awaiting = { req, launch, gemini, codex };
     if (profiles.length < 2) return setShared("squirrel.account-pick", { req, configDir: profiles[0]?.configDir, at: Date.now() });
-    openOverlay({ mod: "squirrel-account", kind: at ? "popup" : "dialog", width: 400, height: 188, ...(at ? { at } : {}), props: { req, profiles } });
+    openOverlay({ mod: "squirrel-account", kind: at ? "popup" : "dialog", width: profiles.length > 3 ? 740 : profiles.length > 2 ? 560 : 400, height: 188, ...(at ? { at } : {}), props: { req, profiles } });
   }
 
   factCheck(cx, env = []) {
@@ -264,22 +361,25 @@ export default class SquirrelTopbar extends View {
       + "source directly, and never hand reading or checking to a subagent or another model. Only state what you read yourself, with its link "
       + "and the line you relied on; if you couldn't check something, say so. Think it through before you answer, and re-read the source before "
       + "you take anything back. Be clear, concise and direct. Here it is: ";
-    this.claudeWithText(cx, env, ["--model", "claude-opus-5-5", "--effort", "high", "--disallowed-tools", "Agent,Workflow", "-n", "Fact check"], template);
+    // env null: Antigravity, which has no flag to turn sub-agents off or name the session.
+    if (!env) this.claudeWithText(cx, [], ["--model", GEMINI_MODEL], template, agyBin(), "Fact check");
+    else this.claudeWithText(cx, env, ["--model", "claude-opus-5-5", "--effort", "high", "--disallowed-tools", "Agent,Workflow", "-n", "Fact check"], template);
   }
 
   // Claude in a pane below with `text` typed into its input, not sent. Herdr can only type by pasting,
   // so this borrows the clipboard and puts all of it back after, images included (clipboard.js).
-  claudeWithText(cx, env, flags, text) {
+  claudeWithText(cx, env, flags, text, program = "claude", name = null) {
     const checkout = squirrelSettings().posthogCheckout.replace(/^~/, home());
     const clip = (mode) => exec("/bin/sh", ["-c", 'osascript -l JavaScript "$1" "$2" "${TMPDIR:-/tmp}/squirrel-clipboard" 2>/dev/null',
       "sh", `${appHome()}/mods/squirrel-topbar/clipboard.js`, mode]).catch(() => null);
     const before = new Set(panes().map((p) => p.pane));
-    run("pane.split", { direction: "down", argv: ["/bin/sh", "-c", 'cd "$1" 2>/dev/null || cd; shift; exec "$@"', "sh", checkout, ...env, "claude", ...flags] });
+    run("pane.split", { direction: "down", argv: ["/bin/sh", "-c", 'cd "$1" 2>/dev/null || cd; shift; exec "$@"', "sh", checkout, ...env, program, ...flags] });
     cx.spawn(async (cx) => {
       let pane = null;
       for (let i = 0; i < 50 && !pane; i++) { pane = panes().find((p) => !before.has(p.pane)); if (!pane) await cx.sleep(100); }
       if (!pane?.terminal) return;
-      // Wait for Claude's input box before pasting.
+      if (name) setShared("squirrel.pane-names", { ...(shared("squirrel.pane-names") ?? {}), [pane.pane]: name });
+      // Wait for the agent's input box before pasting.
       for (let i = 0; i < 40; i++) {
         const r = await hc(["read", pane.terminal, "--lines", "0"]).catch(() => null);
         if (/auto mode|shift\+tab|\? for shortcuts|❯/.test(r?.stdout ?? "")) break;
@@ -298,7 +398,7 @@ export default class SquirrelTopbar extends View {
     const existing = panes().find((p) => p.pane === shared("squirrel.standup-pane"));
     if (existing) { run("tab.select", { id: existing.tab }); run("pane.focus", { pane: existing.pane }); return; }
     if (this.standupStarting) return;
-    this.withAccount(belowBar(400), (env, cx) => this.startStandup(cx, env));
+    this.withAccount(belowBar(560), (env, cx) => this.startStandup(cx, env), (cx) => this.startStandup(cx, null));
   }
 
   // standupCommand's own CLAUDE_CONFIG_DIR gives way to the subscription picked; its flags stay.
@@ -308,8 +408,10 @@ export default class SquirrelTopbar extends View {
     const before = new Set(panes().map((p) => p.pane));
     const { standupCommand, standupSkill } = squirrelSettings();
     const command = standupCommand.map((a) => a.replace(/~/g, home())).filter((a) => !a.startsWith("CLAUDE_CONFIG_DIR="));
-    const argv = [...env, ...(command[0] === "env" && !command[1]?.includes("=") ? command.slice(1) : command),
-      `Load my ${standupSkill} skill from the PostHog MCP (learn project:${standupSkill}) and draft today's standup.`];
+    const ask = `Load my ${standupSkill} skill from the PostHog MCP (learn project:${standupSkill}) and draft today's standup.`;
+    // env null: Antigravity, which takes its first prompt through -i.
+    const argv = !env ? [agyBin(), "--model", GEMINI_MODEL, "-i", ask]
+      : [...env, ...(command[0] === "env" && !command[1]?.includes("=") ? command.slice(1) : command), ask];
     run("pane.split", { direction: "down", argv });
     cx.spawn(async (cx) => {
       for (let i = 0; i < 50; i++) {
@@ -392,9 +494,10 @@ export default class SquirrelTopbar extends View {
         .children(shown.length > 1 ? shown.map(item) : []))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+      .child(this.cup(t, stop))
       .child(this.ghBadge(t, stop))
       .child(div().id("fact-check").size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.ansi5)
-        .hover(s => s.bg(t.hover)).tooltip("Fact-check something before you say it").on_mouse_down("left", stop).on_click(() => this.withAccount(belowBar(400), (env, cx) => this.factCheck(cx, env)))
+        .hover(s => s.bg(t.hover)).tooltip("Fact-check something before you say it").on_mouse_down("left", stop).on_click(() => this.withAccount(belowBar(560), (env, cx) => this.factCheck(cx, env), (cx) => this.factCheck(cx, null)))
         .child(image("mods/squirrel-topbar/slack-logo.svg").size(15)))
       .child(div().id("standup").size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.ansi3)
         .hover(s => s.bg(t.hover)).tooltip("Start today's standup").on_mouse_down("left", stop).on_click((_e, cx) => this.standup(cx))

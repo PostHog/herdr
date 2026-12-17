@@ -48,8 +48,8 @@ function accountLines(accounts, usage) {
   return [...dirs].map((dir) => {
     const live = accounts[dir] ?? {}, windows = {};
     for (const w of usage[dir]?.windows ?? []) windows[w.label] = { ...w };
-    // /usage leaves out the 5-hour window until something is used in it.
-    if (usage[dir] && !windows["5h"]) windows["5h"] = { label: "5h", pct: 0, resetsAt: null };
+    // Claude's /usage leaves out the 5-hour window until something is used in it. Codex's plan has none.
+    if (usage[dir] && dir !== "codex" && !windows["5h"]) windows["5h"] = { label: "5h", pct: 0, resetsAt: null };
     for (const [key, label] of [["five_hour", "5h"], ["seven_day", "week"]]) {
       const v = live[key];
       if (v) windows[label] = { label, pct: v.used_percentage, resetsAt: v.resets_at * 1000 };
@@ -65,8 +65,8 @@ const inTime = (ms) => {
 
 export function usageStrip(t, accounts, usage = {}) {
   const profiles = settings().claudeProfiles ?? [];
-  const label = (dir) => profiles.find((p) => p.configDir && p.configDir.replace(/^~/, home()).replace(/\/$/, "") === dir)?.name ?? dir.replace(/^.*\/\.?/, "");
-  const dragonOf = (dir) => { const i = profiles.findIndex((p) => p.configDir && p.configDir.replace(/^~/, home()).replace(/\/$/, "") === dir); return i >= 0 ? i % 2 : null; };
+  const label = (dir) => profiles.find((p) => p.configDir && p.configDir.replace(/^~/, home()).replace(/\/$/, "") === dir)?.name ?? usage[dir]?.name ?? dir.replace(/^.*\/\.?/, "");
+  const dragonOf = (dir) => { if (dir === "google") return 2; if (dir === "codex") return 3; const i = profiles.findIndex((p) => p.configDir && p.configDir.replace(/^~/, home()).replace(/\/$/, "") === dir); return i >= 0 ? i % 2 : null; };
   const lines = accountLines(accounts, usage);
   if (!lines.length) return null;
   // 5h and week first, credits last, any per-model weeks (Fable…) between.

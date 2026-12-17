@@ -10,6 +10,8 @@ const STREAM = 340, BURST = 260;
 const PALETTES = [
   ["#ffffff", "#fef9c3", "#fde047", "#bbf7d0", "#4ade80", "#16a34a", "#14532d", "#1f2421"],
   ["#ffffff", "#fef9c3", "#fdba74", "#f5d0fe", "#c084fc", "#9333ea", "#581c87", "#221a26"],
+  ["#ffffff", "#fef9c3", "#fde047", "#bfdbfe", "#60a5fa", "#2563eb", "#1e3a8a", "#1a1f2b"],
+  ["#ffffff", "#fef9c3", "#fde047", "#fed7aa", "#fb923c", "#ea580c", "#7c2d12", "#2b1f1a"],
 ];
 
 const hexByte = (v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0");
@@ -22,7 +24,7 @@ export default class SquirrelDragon extends View {
     const p = props() ?? {};
     this.name = String(p.name ?? "claude").toUpperCase();
     this.palette = PALETTES[Math.abs(Number(p.index) || 0) % PALETTES.length];
-    this.art = `mods/squirrel-dragon/dragon-${Math.abs(Number(p.index) || 0) % 2}.svg`;
+    this.art = `mods/squirrel-dragon/dragon-${Math.abs(Number(p.index) || 0) % 4}.svg`;
     const vs = globalThis.window?.viewport_size?.();
     this.size = vs?.width ? { width: vs.width, height: vs.height } : { width: 1400, height: 900 };
     this.start = Date.now();

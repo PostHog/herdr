@@ -3,7 +3,7 @@
 // fetches the PR lists into shared "squirrel.github" every 5 minutes.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, panes, terminals, run, theme, shared, setShared, openOverlay, home } from "herdr";
+import { agents, panes, terminals, run, theme, shared, setShared, openOverlay, home, hc } from "herdr";
 import { VIEW, GITHUB, TRIAGED, ROW, HEADER, COLS, MAX_ROWS, CARD_W, CARD_H, GAP, ago, settings } from "./shared.js";
 import { stepSim, drawSim } from "./visualizer.js";
 import { readContext, readBackground, readSubagents, pruneContext, linkParents, agentsViews, usageHeight } from "./agents.js";
@@ -40,6 +40,27 @@ export default class SquirrelPanel extends View {
           accountOf[id] = { account: order.length > 1 && i >= 0 ? i + 1 : null, model: s.model, effort: s.effort };
         }
         if (JSON.stringify(accountOf) !== JSON.stringify(shared("squirrel.terminal-claude") ?? {})) setShared("squirrel.terminal-claude", accountOf);
+        // Antigravity has no statusline hook, so its model and effort come from its own bottom line
+        // ("auto · Gemini 4 Neon · high"), which also follows a /model switch.
+        // Codex is the same, with its own line ("GPT-6.3-Astra high · ~/folder"). A screen that doesn't
+        // show the line keeps the last reading.
+        const gemini = {}, was = shared("squirrel.terminal-gemini") ?? {};
+        for (const p of panes().filter((p) => p.terminal && (p.program?.key === "antigravity" || p.program?.key === "codex"))) {
+          const r = await hc(["read", p.terminal, "--lines", "0"]).catch(() => null);
+          const foot = (r?.stdout ?? "").trimEnd().split("\n").slice(-4).join("\n");
+          const m = p.program.key === "codex"
+            ? /^\s*(GPT-\S+)\s+(low|medium|high|xhigh|max|ultra)\s*·/m.exec(foot)
+            : /·\s*([^·\n]+?)\s*·\s*(low|medium|high|xhigh|max)\s*$/m.exec(foot);
+          // A collapsed Codex pane draws no footer, so until one is read the label comes from how it was started.
+          const argv = all.find((x) => x.address === p.terminal)?.argv ?? [];
+          const flag = argv[argv.findIndex((x) => x === "-m" || x === "--model") + 1];
+          const asked = /^gpt-/i.test(flag ?? "") ? { model: flag.replace(/^gpt-/i, "GPT-").replace(/-([a-z])/, (_, c) => " " + c.toUpperCase()),
+            effort: /model_reasoning_effort="?(\w+)/.exec(argv.join(" "))?.[1] } : null;
+          if (m) gemini[p.terminal] = { model: m[1].replace(/-(?=[A-Za-z])/, " "), effort: m[2] };
+          else if (was[p.terminal]) gemini[p.terminal] = was[p.terminal];
+          else if (p.program.key === "codex" && asked) gemini[p.terminal] = asked;
+        }
+        if (JSON.stringify(gemini) !== JSON.stringify(shared("squirrel.terminal-gemini") ?? {})) setShared("squirrel.terminal-gemini", gemini);
         await cx.sleep(10000);
       }
     });

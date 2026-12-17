@@ -52,7 +52,8 @@ export async function fetchDevboxes() {
   setShared(DEVBOXES, { ...prev, loading: true });
   let coder = null;
   for (const bin of coderCandidates()) {
-    coder = await exec(bin, ["list", "--output", "json"], { timeout: 30000 })
+    // Only your own boxes: Coder also lists workspaces other people shared with you.
+    coder = await exec(bin, ["list", "--search", "owner:me", "--output", "json"], { timeout: 30000 })
       .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
     if (!isMissing(coder)) break;
   }
