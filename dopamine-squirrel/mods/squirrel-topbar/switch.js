@@ -35,7 +35,7 @@ export function otherProfile(configDir, profiles) {
 }
 
 // Returns null when done, or why it didn't move.
-export async function switchAccount(terminal, profiles, cx) {
+export async function switchAccount(terminal, profiles) {
   if (!terminal || terminal.includes("/")) return "Only Claude panes on this computer can move.";
   let ctx;
   try { ctx = JSON.parse(await readTextFile(`${appHome()}/data/squirrel/context/${terminal}.json`) ?? ""); } catch { return "Couldn't read this pane's Claude session."; }
@@ -73,15 +73,26 @@ export async function switchAccount(terminal, profiles, cx) {
   // The copy failing leaves the conversation where it was, so it resumes there instead.
   const resumeEnv = copy.ok ? env : from === norm("~/.claude") ? "-u CLAUDE_CONFIG_DIR" : `CLAUDE_CONFIG_DIR=${quote(from)}`;
 
-  // Wait for the pane's shell to be back in front before typing into it.
-  for (let i = 0; i < 40; i++) {
-    const now = await getTerminal(terminal);
-    if (now?.foreground?.pid && now.foreground.pid !== pid && SHELL.test(now.foreground.argv?.[0] ?? "")) break;
-    await cx.sleep(250);
-  }
   // The shell may have picked up an API key from the folder (direnv); without it Claude uses the subscription.
-  const sent = await hc(["send", terminal, `cd ${quote(s.cwd)} && env -u ANTHROPIC_API_KEY ${resumeEnv} claude --resume ${s.session_id} ${flags}`.trim()]);
+  // Claude asks before continuing another account's session, with Exit as the default. The person has just
+  // confirmed the move in Herdr's own dialog, so that question is off for this one command.
+  const resume = `cd ${quote(s.cwd)} && env -u ANTHROPIC_API_KEY ${resumeEnv} CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 claude --resume ${s.session_id} ${flags}`.trim();
+  const where = copy.ok ? `The conversation is on ${target.name}` : "The conversation is still where it was";
+  const byHand = (why) => `${where}, but ${why}. Run this in the pane: ${resume}`;
+
+  // A shell reads keys one at a time (-icanon) only at its prompt, so this waits out a slow startup (direnv, flox).
+  const ready = await sh('t=$(ps -o tty= -p "$1" | tr -d " "); for i in $(seq 1 360); do stty -a <"/dev/$t" 2>/dev/null | grep -q -- "-icanon" && exit 0; sleep 0.25; done; exit 1', String(t.pid));
+  if (!ready.ok) return byHand("the pane's shell didn't get to its prompt");
+
+  // A message left half typed in Claude still counts as a draft, and the core holds `hc send` for up to
+  // 60 s to protect it. ctrl+c at the prompt clears it. `hc()` gives up after 30 s, so the send goes
+  // through exec with a longer limit, in case something is typed in the meantime.
+  await hc(["keys", terminal, "ctrl+c"]);
+  const sent = await exec("hc", ["send", terminal, resume], { timeout: 90000 }).catch(() => null);
+  if (sent?.code !== 0) return byHand("Claude couldn't be started");
+
+  const started = await sh('for i in $(seq 1 120); do for f in $(grep -l "\\"sessionId\\":\\"$2\\"" "$1"/sessions/*.json 2>/dev/null); do kill -0 "$(basename "$f" .json)" 2>/dev/null && exit 0; done; sleep 0.25; done; exit 1', copy.ok ? to : from, s.session_id);
+  if (!started.ok) return byHand("Claude didn't start");
   if (!copy.ok) return `Couldn't copy the conversation to ${target.name} (${copy.err || "cp failed"}), so it reopened where it was.`;
-  if (sent.code !== 0) return `Copied to ${target.name}, but couldn't start Claude in the pane. Run: claude --resume ${s.session_id}`;
   return null;
 }

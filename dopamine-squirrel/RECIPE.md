@@ -56,10 +56,10 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 
 - Three tables on one column grid: **In review** (your open PRs in any repo), **Merge queue** (where each one stands in Trunk, from the Trunk bot's comment) and **Recently merged** (the last 7 days).
 - **Cloud tasks**: PRs opened by your PostHog cloud tasks (a bot authors them) join this table with a `cloud` tag that opens the task, and leave Reviews. `mods/squirrel-topbar/cloud.js` reads them from PostHog's tasks API with the key `posthog-cli login` saves; without it, nothing changes.
-- The REVIEWS column counts approvals, open threads and comments from others, so non-blocking notes on an approved PR don't get missed. Click an open PR's row to read them: open threads first, then the latest comments, each linking to GitHub.
+- The REVIEWS column counts approvals, open threads and comments from others, so non-blocking notes on an approved PR don't get missed. An outdated thread you've replied to doesn't count as open. Click an open PR's row to read them: open threads first, then the latest comments, each linking to GitHub.
 - **RFR** next to a draft's chip marks it ready for review (`gh pr ready`). Every action refreshes the board.
 - **CI failed** chip: opens a pane below running Claude (Opus, high effort) in the PR's checkout. It fixes what's obvious without pushing, or stops and summarises what needs your call. A second click jumps to that pane.
-- **Add to queue** shows only on approved PRs whose CI isn't failing. **Add to queue** and **Remove** run `trunk merge` and `trunk merge cancel` from your PostHog checkout. Add runs at once and shows "Added ✓"; Remove asks for a second click within 4 s. Needs `trunk login` once. In repos other than PostHog/posthog the button is **Merge** instead: it runs `gh pr merge` with the method the repo allows (squash first) and asks for a second click.
+- **Add to queue** shows only on approved PRs whose CI isn't failing. **Add to queue** and **Remove** run `trunk merge` and `trunk merge cancel` from your PostHog checkout. Add runs at once and shows "Added ✓"; Remove asks for a second click within 4 s. Needs `trunk login` once. In repos outside `monorepos` the button is **Merge** instead: it runs `gh pr merge` with the method the repo allows (squash first) and asks for a second click.
 - The empty cells of merged rows are a visualizer: two live simulations (flow fields, a spectrum analyser, warp stars, orbs, rain, fireworks, Game of Life, random walkers, plasma) with random palettes, swapping every 9 to 17 s. `visualizer.js`.
 
 ### The rest
@@ -69,6 +69,9 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 - `mods/squirrel-error/`: clicking a failed GitHub refresh in the panel header shows the full error. Every failure is also appended to `~/.config/herdr-app/squirrel-errors.log`.
 - `mods/squirrel-reopen/`: the clock in the top bar lists Claude sessions closed in the last 7 days, newest first, with how long ago each closed. A fact check shows what you pasted after "Here it is:" and the first line of Claude's first answer. Click one to resume it in a pane below the focused one, under the same account and folder. `squirrel-topbar.reopen` opens it from a key.
 - `mods/squirrel-account/`: with two or more `claudeProfiles`, every Claude pane the top bar starts (`cmd-t`, `cmd-shift-d`, standup, fact-check) first asks which account: press 1, 2… or Enter for the last one used. The standup keeps `standupCommand`'s flags but runs on the account picked. A pick sets off `mods/squirrel-dragon/`, a dragon that breathes fire in that account's colour.
+- `mods/squirrel-review-pick/`: CC on someone else's PR asks Grill or Soft and which account; the pick sets off `mods/squirrel-review-fx/`.
+- `mods/squirrel-caffeine-menu/`: right-click on the coffee cup, for a timer. `squirrel-topbar/caffeine.js` runs `caffeinate` and keeps its pid in `~/.config/herdr-app/caffeinate.pid`.
+- Moving a conversation (`squirrel-topbar/switch.js`) types `claude --resume` into the pane once its shell is at a prompt. It sets `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` for that one command, because the dragon's own dialog has already asked.
 - `mods/squirrel-new-menu/`: a new-pane menu. Nothing in the top bar opens it any more.
 - `layouts/Dopamine-Squirrel.json`: the top bar, the panel under it (`agents-panel`), then panes with Herdr's Files and Changes column on the right. No spaces list: this setup lives in one space.
 
@@ -95,6 +98,9 @@ One row per PostHog devbox: status, instance type and region, time until it auto
   "standupCommand": ["env", "CLAUDE_CONFIG_DIR=~/.claude-personal", "claude"],
   "posthogCheckout": "~/code/posthog",
   "mergedDays": 7,
+  "monorepos": ["PostHog/posthog"],
+  "hiddenRepos": [],
+  "sprintRepo": "PostHog/posthog",
   "claudeProfiles": [
     { "name": "work", "configDir": "~/.claude" },
     { "name": "work-2", "configDir": "~/.claude-personal" }
@@ -105,6 +111,9 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 - `reviewSkill`, `deepReviewSkill`, `standupSkill`: project skills the CC and standup buttons ask Claude to load from the PostHog MCP. CC on Reviews loads the first two: the deep one finds bugs, the other shapes the answer. CC on My PRs loads the deep one.
 - `standupCommand`: how the standup pane starts Claude. Defaults to `["claude"]`; the example uses a second Claude subscription.
 - `posthogCheckout`: where `trunk` runs. Uses that checkout's flox `trunk` when there is one, else `trunk` on your PATH.
+- `monorepos`: repos that live in `posthogCheckout` and merge through the Trunk queue. Others get a Merge button.
+- `hiddenRepos`: repos left out of Reviews, My PRs, the count badge and the GitHub inbox, as `owner/name`.
+- `sprintRepo`: where the open issue labelled `sprint` lives.
 - `nicknames`: short names for GitHub logins on the teammate chips and under PR numbers, e.g. `{"octocat": "cat"}`.
 - `claudeProfiles`: the Claude subscriptions the plan limits strip reads, by config folder. Defaults to `~/.claude`, named "claude". The first `/usage` read in a profile trusts the empty folder `~/.config/herdr-app/data/squirrel/usage` for it.
 
@@ -122,6 +131,6 @@ Context % and session cost come from Claude Code's statusline input, and so do l
 
 ## For agents changing this
 
-- Shared state keys: `squirrel.github` (PR lists, written by the top bar), `squirrel.triaged`, `squirrel.visited`, `squirrel.view`, `squirrel.pane-names`, `squirrel.review-panes`, `squirrel.review-sessions`, `squirrel.standup-pane`, `squirrel.settings`, `squirrel.ai-triage`, `squirrel.ai-triage-feedback`, `squirrel.seen` (when you last opened each Reviews row, for the blue dot).
+- Shared state keys: `squirrel.github` (PR lists, written by the top bar), `squirrel.triaged`, `squirrel.visited`, `squirrel.view`, `squirrel.pane-names`, `squirrel.review-panes`, `squirrel.review-sessions`, `squirrel.standup-pane`, `squirrel.settings`, `squirrel.clis` (whether `agy` and `codex` are installed), `squirrel.ai-triage`, `squirrel.ai-triage-feedback`, `squirrel.seen` (when you last opened each Reviews row, for the blue dot).
 - The top bar owns fetching. The panel only reads `squirrel.github`, so a different fetcher can feed it.
 - Panel views are mixins on one `View`: `agents.js`, `reviews.js`, `my-prs.js`, with `table.js` for the shared cells and `shared.js` for constants.

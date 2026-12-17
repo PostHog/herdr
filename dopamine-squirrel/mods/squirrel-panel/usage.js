@@ -90,12 +90,62 @@ async function readProfile(profile) {
   }
 }
 
-// { "<config dir>": { name, windows: [{ label, pct, resets, spent }], at } } for each profile.
+// The Google AI Ultra plan, from `agy usage`: tab-separated "Gemini Models", the window, "N%" remaining
+// and the reset time. Only the Gemini rows: the Claude rows there are Antigravity's, not a Claude plan.
+export function parseAgyUsage(text) {
+  const windows = [];
+  for (const line of text.split("\n")) {
+    const [group, kind, left, resets] = line.split("\t");
+    if (group !== "Gemini Models" || !left) continue;
+    const label = /five hour/i.test(kind) ? "5h" : /weekly/i.test(kind) ? "week" : null;
+    const pct = 100 - Number(left.replace("%", ""));
+    if (label && Number.isFinite(pct)) windows.push({ label, pct, resetsAt: Date.parse(resets) || null });
+  }
+  return windows;
+}
+
+async function readGoogle() {
+  const r = await exec(`${home()}/.local/bin/agy`, ["usage"]).catch(() => null);
+  return r?.code === 0 ? parseAgyUsage(r.stdout) : [];
+}
+
+// The Codex plan, from the Codex app server's account/rateLimits/read, which costs no tokens: each limit
+// window by its length, and the plan's credits.
+const CODEX_RPC = [
+  { jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "herdr-usage", version: "1" } } },
+  { jsonrpc: "2.0", method: "initialized" },
+  { jsonrpc: "2.0", id: 2, method: "account/rateLimits/read" },
+].map((m) => JSON.stringify(m)).join("\n");
+export function parseCodexLimits(reply) {
+  const limits = reply?.result?.rateLimits;
+  if (!limits) return [];
+  const windows = [];
+  for (const w of [limits.primary, limits.secondary].filter(Boolean)) {
+    const label = w.windowDurationMins === 300 ? "5h" : w.windowDurationMins === 10080 ? "week" : null;
+    if (label) windows.push({ label, pct: w.usedPercent, resetsAt: w.resetsAt ? w.resetsAt * 1000 : null });
+  }
+  const own = limits.individualLimit;
+  if (own) windows.push({ label: "credits", pct: 100 - own.remainingPercent, resetsAt: own.resetsAt ? own.resetsAt * 1000 : null,
+    spent: `${Math.round(Number(own.used))} of ${Number(own.limit).toLocaleString("en-US")}` });
+  return windows;
+}
+
+async function readCodex() {
+  const r = await exec("/bin/sh", ["-c", '(printf "%s\\n" "$1"; sleep 8) | "$2" app-server 2>/dev/null | grep -m1 \'"id":2\'',
+    "sh", CODEX_RPC, `${home()}/.local/bin/codex`], { timeout: 30000 }).catch(() => null);
+  try { return parseCodexLimits(JSON.parse(r?.stdout ?? "")); } catch { return []; }
+}
+
+// { "<config dir>": { name, windows: [{ label, pct, resets, spent }], at } } for each profile, plus "google" and "codex".
 export async function readUsage() {
   const out = {};
   for (const profile of settings().claudeProfiles) {
     const windows = await readProfile(profile).catch(() => null);
     if (windows?.length) out[absolute(profile.configDir ?? DEFAULT_DIR)] = { name: profile.name, windows, at: Date.now() };
   }
+  const google = await readGoogle();
+  if (google.length) out.google = { name: "Google", windows: google, at: Date.now() };
+  const codex = await readCodex();
+  if (codex.length) out.codex = { name: "Codex", windows: codex, at: Date.now() };
   return out;
 }

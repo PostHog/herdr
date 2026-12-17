@@ -30,25 +30,32 @@ const PR_FIELDS = `number title url isDraft createdAt updatedAt additions deleti
       reviews(last: 50) { nodes { author { __typename login } state submittedAt bodyText url } }
       comments(last: 30) { nodes { author { __typename login } createdAt bodyText url } }
       timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Team { name } } } } }
-      reviewThreads(first: 100) { nodes { isResolved } }
       reviewRequests(first: 30) { nodes { asCodeOwner requestedReviewer { __typename ... on User { login } ... on Team { name } } } }`;
 // Three small queries instead of one big one: the combined query took ~10s, GitHub's GraphQL limit, and failed with 502s.
 // What My PRs reads for each PR: the shared fields, Trunk's sticky comment and unresolved threads.
 const MINE_FIELDS = () => `${PR_FIELDS} trunk: comments(first: 10) { nodes { author { login } body updatedAt } }
-      threads: reviewThreads(first: 50) { nodes { isResolved path comments(first: 1) { nodes { author { __typename login } createdAt bodyText url } } } }`;
+      threads: reviewThreads(first: 100) { nodes { isResolved isOutdated path comments(first: 1) { nodes { author { __typename login } createdAt bodyText url } }
+        replies: comments(last: 10) { nodes { viewerDidAuthor } } } }`;
+// Still open: not resolved, and not a thread I answered whose code has changed since. An outdated thread I never answered still counts.
+const isOpenThread = (x) => !x.isResolved && x.comments.nodes[0] && !(x.isOutdated && x.replies.nodes.some((c) => c.viewerDidAuthor));
 const SKIPPED_FIELDS = `number title url createdAt mergedAt additions deletions repository { nameWithOwner } author { login } mergedBy { login }
       reviews(last: 20) { nodes { author { __typename login } state submittedAt bodyText url } }
       comments(last: 15) { nodes { author { login } createdAt bodyText url } }
       timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { nodes { ... on ReviewRequestedEvent { createdAt actor { login } requestedReviewer { ... on User { login } ... on Team { name } } } } }`;
+// squirrel.json's hiddenRepos stay out of every open-PR list and the inbox.
+// They go into a search query, so anything that isn't owner/name is ignored.
+const isRepo = (r) => /^[\w.-]+\/[\w.-]+$/.test(r);
+const hidden = () => new Set((squirrelSettings().hiddenRepos ?? []).filter(isRepo));
+const hide = () => [...hidden()].map((r) => ` -repo:${r}`).join("");
 const GH_QUERIES = {
   // Paged (ghPages): 100 of these with every field in one query times out with 502s.
-  reviews: (after) => `query { viewer { login } list: search(query: "is:pr is:open archived:false review-requested:@me", type: ISSUE, first: 20${after ? `, after: "${after}"` : ""}) {
+  reviews: (after) => `query { viewer { login } list: search(query: "is:pr is:open archived:false review-requested:@me${hide()}", type: ISSUE, first: 20${after ? `, after: "${after}"` : ""}) {
     issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${PR_FIELDS} } } } }`,
   // GitHub drops my request (and my team's) as soon as I review at all. A PR that asked me or my team stays
   // on my list until I approve it; fetchGh picks those out of the PRs I've reviewed.
-  reviewed: (after) => `query { viewer { login } list: search(query: "is:pr is:open archived:false reviewed-by:@me -author:@me", type: ISSUE, first: 20${after ? `, after: "${after}"` : ""}) {
+  reviewed: (after) => `query { viewer { login } list: search(query: "is:pr is:open archived:false reviewed-by:@me -author:@me${hide()}", type: ISSUE, first: 20${after ? `, after: "${after}"` : ""}) {
     issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${PR_FIELDS} } } } }`,
-  mine: (after) => `query { viewer { login } list: search(query: "is:pr is:open archived:false author:@me", type: ISSUE, first: 20${after ? `, after: "${after}"` : ""}) {
+  mine: (after) => `query { viewer { login } list: search(query: "is:pr is:open archived:false author:@me${hide()}", type: ISSUE, first: 20${after ? `, after: "${after}"` : ""}) {
     issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${MINE_FIELDS()} } } } }`,
   merged: () => `query { viewer { login } list: search(query: "is:pr is:merged author:@me merged:>=${new Date(Date.now() - mergedDays() * 864e5).toISOString().slice(0, 10)}", type: ISSUE, first: 30) {
     issueCount nodes { ... on PullRequest { number title url createdAt mergedAt additions deletions repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }`,
@@ -153,7 +160,7 @@ function toPr(n, me, notes) {
   return {
     headAt: head?.committedDate ?? n.createdAt, headSha: head?.oid ?? null, requestedAt,
     // My PRs only (the query asks for threads there): comments still waiting on an answer or a resolve.
-    threads: (n.threads?.nodes ?? []).filter((x) => !x.isResolved && x.comments.nodes[0]).map((x) => {
+    threads: (n.threads?.nodes ?? []).filter(isOpenThread).map((x) => {
       const c = x.comments.nodes[0];
       return { who: c.author?.login ?? "ghost", at: c.createdAt, text: clip(c.bodyText.replace(/\s+/g, " "), 200), url: c.url, path: x.path };
     }),
@@ -178,7 +185,7 @@ function toPr(n, me, notes) {
     approvedByMe: reviews.filter((r) => r.author.login === me && r.state !== "COMMENTED").at(-1)?.state === "APPROVED",
     myReview: !myLast ? null : head && Date.parse(head.committedDate) > Date.parse(myLast.submittedAt) ? "stale" : myLast.state,
     approvals: [...latestBy.values()].filter((s) => s === "APPROVED").length,
-    openThreads: (n.reviewThreads?.nodes ?? []).filter((x) => !x.isResolved).length,
+    openThreads: (n.threads?.nodes ?? []).filter(isOpenThread).length,
     trunk: trunkState(n),
   };
 }
@@ -206,7 +213,7 @@ let running = null;
 // A cheap check between full refreshes: true when one of my open PRs has a new head commit, a new CI
 // state, or opened or closed, so the panel isn't minutes behind a push.
 export async function myPrsChanged() {
-  const d = await ghGraphql(`query { viewer { login } list: search(query: "is:pr is:open archived:false author:@me", type: ISSUE, first: 100) {
+  const d = await ghGraphql(`query { viewer { login } list: search(query: "is:pr is:open archived:false author:@me${hide()}", type: ISSUE, first: 100) {
     nodes { ... on PullRequest { url commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } } } } }`);
   const live = new Map(d.list.nodes.filter((n) => n?.url).map((n) => [n.url, n.commits.nodes[0]?.commit]));
   const known = new Map(((shared("squirrel.github") ?? {}).mine ?? []).map((p) => [p.url, p]));
@@ -293,6 +300,17 @@ async function keepTeammateReviewed(prs, me, notes, teams) {
   lastKept = kept;
 }
 
+// The open sprint-planning issue, until I or a teammate comment on it. undefined when GitHub fails.
+async function sprintIssue(me, teams) {
+  if (!isRepo(squirrelSettings().sprintRepo)) return null;
+  const d = await ghGraphql(`query { search(query: "repo:${squirrelSettings().sprintRepo} is:issue is:open label:sprint sort:created-desc", type: ISSUE, first: 1) {
+    nodes { ... on Issue { url number title author { login } comments(last: 100) { nodes { author { login } createdAt } } } } } }`).catch(() => null);
+  if (!d) return undefined;
+  const n = d.search.nodes[0];
+  if (!n?.number || n.comments.nodes.some((c) => c.author?.login === me || teams.mates.has(c.author?.login))) return null;
+  return { url: n.url, number: n.number, title: n.title, author: n.author?.login ?? "ghost", lastCommentAt: n.comments.nodes.at(-1)?.createdAt ?? null };
+}
+
 async function fetchGhOnce() {
   const prev = shared("squirrel.github") ?? {};
   setShared("squirrel.github", { ...prev, loading: true });
@@ -307,6 +325,7 @@ async function fetchGhOnce() {
   let threads = [];
   try { if (notesResult.status === "fulfilled" && notesResult.value.code === 0) threads = JSON.parse(notesResult.value.stdout); } catch { /* cut-off reply: no inbox reasons this round */ }
   for (const t of threads) {
+    if (hidden().has(t.repository?.full_name)) continue;
     const m = /\/pulls\/(\d+)$/.exec(t.subject?.url ?? "");
     if (m) notes.set(`${t.repository.full_name}#${m[1]}`, { reason: t.reason, unread: t.unread, readAt: t.last_read_at });
   }
@@ -334,6 +353,8 @@ async function fetchGhOnce() {
     const orgs = new Set([...next.prs.map((p) => p.repo.split("/")[0]), ...Object.keys(shared(AI_TRIAGE) ?? {}).map((u) => new URL(u).pathname.split("/")[1])]);
     const teams = await myTeams(me, orgs);
     await keepTeammateReviewed(next.prs, me, notes, teams);
+    const sprint = await sprintIssue(me, teams);
+    if (sprint !== undefined) next.sprint = sprint;
     // Teammates who approved, asked for changes or commented, for the chips in Reviews.
     for (const p of next.prs) {
       p.mates = p.said.filter((x) => teams.mates.has(x.who));
@@ -427,6 +448,9 @@ async function fetchGhOnce() {
   const triaged = shared("squirrel.triaged") ?? {}, cutoff = Date.now() - 60 * 24 * 3600 * 1000;
   const kept = Object.fromEntries(Object.entries(triaged).filter(([, at]) => (at?.at ?? at) > cutoff));
   if (Object.keys(kept).length !== Object.keys(triaged).length) setShared("squirrel.triaged", kept);
+  // Teammate-reviewed PRs come from outside the searches, so hidden repos are dropped here too.
+  const skip = hidden();
+  for (const k of ["prs", "mine"]) if (next[k]) next[k] = next[k].filter((p) => !skip.has(p.repo));
   setShared("squirrel.github", next);
 }
 

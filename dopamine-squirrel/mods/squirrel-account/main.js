@@ -1,4 +1,5 @@
 // Picks which Claude subscription a new pane runs on: 1, 2… or a click, Enter for the last one used.
+// A profile's `tone` picks its colour and dragon (2: Antigravity's blue, 3: Codex's orange); otherwise its place in the list.
 // squirrel-topbar opens it before every Claude pane it starts and waits for the pick in shared
 // "squirrel.account-pick"; the pick also sets off squirrel-dragon in that account's colour.
 import { View, div } from "gpui-kit";
@@ -9,6 +10,8 @@ const PICK = "squirrel.account-pick", LAST = "squirrel.account-last";
 const TONES = [
   { mid: "#4ade80", light: "#bbf7d0", deep: "#052e16" },
   { mid: "#c084fc", light: "#f5d0fe", deep: "#1e0636" },
+  { mid: "#60a5fa", light: "#bfdbfe", deep: "#172554" },
+  { mid: "#fb923c", light: "#fed7aa", deep: "#431407" },
 ];
 const hexByte = (v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0");
 
@@ -31,14 +34,14 @@ export default class SquirrelAccount extends View {
     this.done = true;
     setShared(LAST, p.configDir);
     setShared(PICK, { req: this.req, configDir: p.configDir, at: Date.now() });
-    openOverlay({ mod: "squirrel-dragon", kind: "window", frame: "none", width: 1, height: 1, at: { x: 0, y: 0 }, props: { name: p.name, index: i } });
+    openOverlay({ mod: "squirrel-dragon", kind: "window", frame: "none", width: 1, height: 1, at: { x: 0, y: 0 }, props: { name: p.name, index: p.tone ?? i } });
     closeOverlay(props().overlay);
   }
 
   render() {
     const t = theme(), ms = Date.now();
     const tile = (p, i) => {
-      const tone = TONES[i % TONES.length], glow = 0.45 + 0.35 * Math.sin(ms / 260 + i * 2);
+      const tone = TONES[(p.tone ?? i) % TONES.length], glow = 0.45 + 0.35 * Math.sin(ms / 260 + i * 2);
       const dir = (p.configDir ?? "").replace(home(), "~");
       return v_flex().id(`acct-${i}`).flex_1().h(128).p(12).gap(4).rounded(10).cursor_pointer()
         .bg(tone.deep).border(2).border_color(tone.mid + hexByte(i === this.last ? glow : glow * 0.45))
@@ -50,7 +53,7 @@ export default class SquirrelAccount extends View {
           .child(div().flex_1())
           .when(i === this.last, (el) => el.child(div().text_size(10.5).text_color(tone.light + "aa").child("↵ last"))))
         .child(div().text_size(22).font_black().text_color(tone.light).child(p.name ?? dir))
-        .child(div().text_size(11).text_color(tone.mid + "cc").truncate().child(dir));
+        .child(div().text_size(11).text_color(tone.mid + "cc").truncate().child(p.sub ?? dir));
     };
     return v_flex().id("squirrel-account").track_focus(this.handle).w_full().h(188).p(12).gap(10).bg(t.popover)
       .on_key_down((e, cx) => {
@@ -60,7 +63,7 @@ export default class SquirrelAccount extends View {
         const n = Number(e.key);
         if (n >= 1 && n <= this.profiles.length) this.choose(n - 1);
       })
-      .child(h_flex().items_center().child(div().flex_1().text_size(12.5).font_semibold().text_color(t.foreground).child("Which Claude?"))
+      .child(h_flex().items_center().child(div().flex_1().text_size(12.5).font_semibold().text_color(t.foreground).child(this.profiles.some((x) => x.tone != null) ? "Which agent?" : "Which Claude?"))
         .child(div().text_size(11).text_color(t.dim).child(`${this.profiles.map((_, i) => i + 1).join(" / ")} · ↵ last · esc`)))
       .child(h_flex().gap(10).children(this.profiles.map(tile)));
   }

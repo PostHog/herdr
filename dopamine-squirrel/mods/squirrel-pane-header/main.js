@@ -51,12 +51,13 @@ const stops = (list) => (n, alpha) => {
   return "#" + [0, 1, 2].map((j) => hex2((a[j] + (b[j] - a[j]) * k) / 255)).join("") + hex2(alpha);
 };
 const UNREAD = stops([[80, 220, 255], [80, 130, 255], [140, 255, 230]]);
+const NEEDS = stops([[255, 120, 95], [255, 75, 110], [255, 175, 90]]);
 
 export default class Pane extends View {
   init(_props, cx) {
     this.hovered = false;
     this.shiny = false;
-    cx.spawn(async (cx) => { for (;;) { await cx.sleep(this.shiny ? 50 : 500); cx.notify(); } });
+    cx.spawn(async (cx) => { for (;;) { await cx.sleep(this.shiny || this.needs ? 50 : 500); cx.notify(); } });
   }
 
   me() {
@@ -97,7 +98,7 @@ export default class Pane extends View {
     if (!p) return div();
     const live = (p.title ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
     const name = shared("squirrel.pane-names")?.[p.pane] || (p.program?.agent && live) || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
-    const claude = (p.program?.agent && shared("squirrel.terminal-claude")?.[p.terminal]) || {};
+    const claude = shared("squirrel.terminal-gemini")?.[p.terminal] || (p.program?.agent && shared("squirrel.terminal-claude")?.[p.terminal]) || {};
     const about = [claude.model, claude.effort].filter(Boolean).join(" · ");
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
@@ -115,6 +116,7 @@ export default class Pane extends View {
     const seen = shared(SEEN) ?? {};
     if (open && coreState !== "working" && turn != null && seen[p.terminal] !== turn) setShared(SEEN, { ...seen, [p.terminal]: turn });
     this.shiny = Boolean(p.program?.agent) && !open && coreState === "done" && turn != null && seen[p.terminal] !== turn;
+    this.needs = st === "blocked";
     const now = Date.now() / 1000;
     const head = h_flex()
       .id(`pane-head-${pane}`)
@@ -128,6 +130,14 @@ export default class Pane extends View {
       .border_color(t.border)
       .text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
+      // on_hover misses the exit when a pane moves or shuts under a still pointer, which left the buttons
+      // stuck on. Every pointer move in the window re-checks whether it is really over this header.
+      .on_size_change((size) => { this.box = size; })
+      .on_window_mouse_move((e, cx) => {
+        const { x, y } = e.local_position, box = this.box;
+        const inside = Boolean(box) && x >= 0 && y >= 0 && x < box.width && y < box.height;
+        if (inside !== this.hovered) { this.hovered = inside; cx.notify(); }
+      })
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
       // The dragon moves this conversation to the other subscription, after asking (squirrel-topbar switch.js).
@@ -136,6 +146,10 @@ export default class Pane extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); setShared("squirrel.switch-target", { terminal: p.terminal, at: Date.now() }); run("squirrel-topbar.switch_ask"); })
         .child(image(`mods/squirrel-dragon/dragon-${(claude.account - 1) % 2}.svg`).w(24).h(15))))
+      // Antigravity's blue dragon marks the Google plan; there is no other subscription to move it to.
+      .when(p.program?.key === "antigravity", (el) => el.child(image("mods/squirrel-dragon/dragon-2.svg").w(24).h(15).flex_none()))
+      // Codex's orange dragon marks the OpenAI plan.
+      .when(p.program?.key === "codex", (el) => el.child(image("mods/squirrel-dragon/dragon-3.svg").w(24).h(15).flex_none()))
       .when(Boolean(about), (el) => el.child(div().flex_none().text_color(unfocused ? t.dim : t.muted).child(about)))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(unfocused ? t.muted : t.foreground).child(name))
       .child(div().flex_1().truncate().text_color(t.dim).child(folder(p.cwd)))
@@ -144,7 +158,7 @@ export default class Pane extends View {
       .when(st === "working" && !background, el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "working" && Boolean(background), el => el.child(div().id(`ph-bg-${pane}`).flex_none().text_size(11).text_color(t.dim)
         .tooltip(Object.values(core?.records ?? {}).map((r) => r.title).filter(Boolean).join("\n") || background).child(background)))
-      .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
+      .when(st === "blocked", el => el.child(this.chip(NEEDS, now, "Needs you")))
       .when(st === "done" && !this.shiny, el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
       .when(this.shiny, el => el.child(this.chip(UNREAD, now, "Unread")))
       .when(this.hovered, el => el

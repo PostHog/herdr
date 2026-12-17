@@ -1,15 +1,31 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { agents, panes, terminals, run, theme, setAgentOrder, shared, setShared, home, exec } from "herdr";
+import { agents, panes, terminals, run, theme, setAgentOrder, shared, setShared, home, exec, openOverlay } from "herdr";
 import { REVIEW_SESSIONS } from "./shared.js";
 
 const AI_TRIAGE = "squirrel.ai-triage";
+const REVIEW_PICK = "squirrel.review-pick";
 const AI_FEEDBACK = "squirrel.ai-triage-feedback";
 // When you last opened each PR's row: comments after that light its blue dot.
 const SEEN = "squirrel.seen";
 import { NAMES, VIEW, GITHUB, TRIAGED, REVIEW_PANES, VISITED, ROW, HEADER, COLS, MAX_ROWS, LINE, STALE_MS, CARD_W, CARD_H, GAP, now, settings, ago, order, newest } from "./shared.js";
 
 const LEAVE_MS = 550;
+// Antigravity on the Google AI Ultra plan, offered next to the Claude subscriptions for a fresh review.
+const AGY = "agy", GEMINI_MODEL = "gemini-4-neon-high";
+const AGY_PROFILE = { name: "Antigravity", configDir: AGY, tone: 2 };
+const agyBin = () => `${home()}/.local/bin/agy`;
+const AGY_CONVERSATIONS = () => `${home()}/.gemini/antigravity-cli/conversations`;
+const agyConversations = async () => {
+  const r = await exec("/bin/sh", ["-c", 'ls "$1" 2>/dev/null', "sh", AGY_CONVERSATIONS()]).catch(() => null);
+  return new Set((r?.stdout ?? "").split("\n").filter((f) => f.endsWith(".db")).map((f) => f.slice(0, -3)));
+};
+
+// The env prefix that runs claude on a subscription: none for ~/.claude, Claude's default (as in squirrel-topbar).
+function accountEnv(configDir) {
+  const dir = (configDir ?? "~/.claude").replace(/^~/, home()).replace(/\/$/, "");
+  return dir === `${home()}/.claude` ? [] : ["env", `CLAUDE_CONFIG_DIR=${dir}`];
+}
 
 // Stacked PRs: one based on another PR's branch. Each stack stays together, bottom first (the one to
 // review first), where its earliest member would sort. `all` is the whole queue, so a PR whose parent is
@@ -77,25 +93,56 @@ export const reviewViews = {
 
   // One Claude pane per PR: a second click focuses it instead of starting another. If that pane was
   // closed, the click resumes its conversation (claude --resume in the folder it ran in).
+  // A fresh review of someone else's PR asks Grill or Soft, and which subscription, first (squirrel-review-pick).
   review(pr, cx, ownPrompt) {
     const existing = this.reviewPane(pr);
     if (existing) { run("tab.select", { id: existing.tab }); run("pane.focus", { pane: existing.pane }); return; }
     if (this.starting[pr.url]) return;
+    const past = (shared(REVIEW_SESSIONS) ?? {})[pr.url];
+    if (ownPrompt || past?.sessionId || past?.conversationId) return this.startReview(pr, cx, ownPrompt, "grill");
+    const req = `${Date.now()}-${Math.random()}`;
+    this.reviewAsk = req;
+    const profiles = [...(settings().claudeProfiles ?? []).filter((x) => x.configDir), ...(shared("squirrel.clis")?.agy ? [AGY_PROFILE] : [])];
+    openOverlay({ mod: "squirrel-review-pick", kind: "dialog", width: profiles.length > 2 ? 620 : 440, height: 254, props: { req, profiles } });
+    cx.spawn(async (cx) => {
+      for (let i = 0; i < 2000 && this.reviewAsk === req; i++) {
+        await cx.sleep(60);
+        const pick = shared(REVIEW_PICK);
+        if (pick?.req !== req) continue;
+        this.reviewAsk = null;
+        if (pick.mode) this.startReview(pr, cx, null, pick.mode, pick.configDir);
+      }
+    });
+  },
+
+  async startReview(pr, cx, ownPrompt, mode, configDir) {
     this.starting[pr.url] = true;
     cx.notify();
     const before = new Set(panes().map((p) => p.pane));
     const skill = settings().reviewSkill, past = (shared(REVIEW_SESSIONS) ?? {})[pr.url];
     // Someone else's PR: the deep review skill finds the bugs, the explaining skill shapes what you read.
     const deep = settings().deepReviewSkill ?? "reviewing-code-deeply";
-    const prompt = ownPrompt ?? `Load my ${skill} and ${deep} skills from the PostHog MCP (learn project:${skill}, then learn project:${deep}) and use them on ${pr.url}. `
+    const soft = `Load my ${skill} skill from the PostHog MCP (learn project:${skill}) and use it on ${pr.url}. `
+      + "You are a reviewer, not the author: don't fix, commit, push or post anything. Work in this session only: don't start sub-agents. "
+      + "Check every claim against the code before you state it; if you haven't checked something, say so or leave it out. "
+      + "Label opinion as opinion. Be clear, concise and direct: answer first, no filler, no recap, no pedantry.";
+    const prompt = ownPrompt ?? (mode === "soft" ? soft : `Load my ${skill} and ${deep} skills from the PostHog MCP (learn project:${skill}, then learn project:${deep}) and use them on ${pr.url}. `
       + `Do ${deep} steps 1-4 as a reviewer, not the author: don't fix, commit, push or post anything. `
+      + "Step 3 is required whatever the size: start one fresh reviewer agent per system the change touches, and at least two. "
+      + "In your reply, say how many reviewers ran. "
       + `Reply in the ${skill} shape, with "**Bugs:**" in place of "Worth checking": each verified finding on one line, saying what breaks, for whom, `
       + "and whether this PR introduced it, made it worse or it was already there. If you found none, write \"No bugs found in what I checked.\" "
       + "Check every claim against the code before you state it; if you haven't checked something, say so or leave it out. "
-      + "Label opinion as opinion. Be clear, concise and direct: answer first, no filler, no recap, no pedantry.";
-    const argv = past?.sessionId
+      + "Label opinion as opinion. Be clear, concise and direct: answer first, no filler, no recap, no pedantry.");
+    // A closed Antigravity review resumes its conversation; a fresh one gets the prompt through -i.
+    const agy = !past && !ownPrompt && configDir === AGY;
+    const known = agy ? await agyConversations() : null;
+    const argv = past?.conversationId
+      ? ["/bin/sh", "-c", 'cd "$1" 2>/dev/null; exec "$2" --conversation "$3"', "sh", past.cwd ?? home(), agyBin(), past.conversationId]
+      : agy ? [agyBin(), "--model", GEMINI_MODEL, "-i", prompt]
+      : past?.sessionId
       ? ["/bin/sh", "-c", 'cd "$1" 2>/dev/null; exec claude --model claude-opus-5-5 --effort high --resume "$2"', "sh", past.cwd ?? home(), past.sessionId]
-      : ["claude", "--model", "claude-opus-5-5", "--effort", "high", prompt];
+      : [...accountEnv(configDir), "claude", "--model", "claude-opus-5-5", "--effort", "high", prompt];
     run("pane.split", { direction: "down", argv });
     cx.spawn(async (cx) => {
       for (let i = 0; i < 50; i++) {
@@ -103,6 +150,16 @@ export const reviewViews = {
         if (added) {
           setShared(REVIEW_PANES, { ...(shared(REVIEW_PANES) ?? {}), [pr.url]: added.pane });
           setShared(NAMES, { ...(shared(NAMES) ?? {}), [added.pane]: `Review #${pr.number}` });
+          // Antigravity has no statusline to report its conversation, so take the one that appears now.
+          if (agy) cx.spawn(async (cx) => {
+            for (let j = 0; j < 60; j++) {
+              await cx.sleep(1000);
+              const id = [...await agyConversations()].find((x) => !known.has(x));
+              if (!id) continue;
+              setShared(REVIEW_SESSIONS, { ...(shared(REVIEW_SESSIONS) ?? {}), [pr.url]: { conversationId: id, cwd: added.cwd ?? home() } });
+              return;
+            }
+          });
           break;
         }
         await cx.sleep(100);
@@ -408,7 +465,24 @@ export const reviewViews = {
       .child(c.head(52, "MERGED"))
       .child(c.head(sizeW, "SIZE")).child(c.head(CC_W, "CC", true)).child(c.head(TICK_W, "✅", true)).child(c.head(TICK_W, ""));
 
+    // The sprint-planning issue, until my team comments there or I tick it. 👀 hides it until a new comment.
+    const sprintMark = gh.sprint && marks[gh.sprint.url];
+    const sprintBack = sprintMark?.watch && Date.parse(gh.sprint.lastCommentAt ?? 0) > sprintMark.at;
+    const sprint = gh.sprint && (!sprintMark || sprintBack) ? gh.sprint : null;
+    const sprintRow = sprint && h_flex().id("sprint").h(ROW).px(6).gap(8).items_center().min_w(0).rounded(4)
+      .hover((s) => s.bg(t.hover)).cursor_pointer().on_click((_e, cx) => cx.open_url(sprint.url))
+      .child(div().w(22).flex_none())
+      .child(c.chip(116, "Sprint plan", c.yellow)).child(div().w(70).flex_none()).child(this.prCell(sprint, prW, c, t))
+      .child(div().id("title-sprint").tooltip("Your team hasn't posted its sprint plan here yet").flex_1().min_w(0).truncate()
+        .text_size(12.5).text_color(t.foreground).child(sprint.title))
+      .child(div().w(52 + 8 + sizeW + 8 + CC_W).flex_none())
+      .child(this.emojiToggle("done-sprint", "✅", false, (cx) => { setShared(TRIAGED, { ...(shared(TRIAGED) ?? {}), [sprint.url]: Date.now() }); cx.notify(); },
+        t, "Done: hide it until the next sprint", null, TICK_W))
+      .child(this.emojiToggle("watch-sprint", "👀", false, (cx) => { setShared(TRIAGED, { ...(shared(TRIAGED) ?? {}), [sprint.url]: { at: Date.now(), watch: true } }); cx.notify(); },
+        t, "Watch: hide it until someone comments", null, TICK_W));
+    if (sprint) content += ROW;
     const body = v_flex().px(4).py(2)
+      .when(Boolean(sprintRow), (el) => el.child(sprintRow))
       .when(Boolean(gh.at) && open.length === 0, (el) => el.child(div().px(8).h(ROW).flex().items_center().text_size(12).text_color(t.dim).child("Nothing waiting on you")))
       .children(rows.map(row))
       .when(skipped.length > 0, (el) => el.child(div().h(9).flex().items_center().child(div().w_full().h(2).bg(t.border)))
