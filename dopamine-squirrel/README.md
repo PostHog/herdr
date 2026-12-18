@@ -58,6 +58,8 @@ Team review requests get an AI tag: **You care** or **Not important**. Click a t
 
 Below them, PRs that asked for you by name, or team PRs tagged You care, that merged without your review, to glance at and tick off.
 
+When someone answers a comment you left in another person's PR, a banner with drifting clouds appears at the top of Reviews, even if you already ticked that PR off. It covers comments in the PR's main conversation and the text of your reviews, not comments on code lines. An answer is a later comment from the PR's author, or from anyone who @-mentions you or quotes you. Bots and commands like `/trunk merge` don't count. Click the banner to read who answered, what they said and what you'd written. ✅ ticks an answer off for good, and Esc keeps the rest for later. It looks back 14 days.
+
 ## My PRs · `cmd-4`
 
 ![My PRs](screenshots/my-prs.gif)
@@ -111,6 +113,7 @@ Setting this up or taking a part of it? [RECIPE.md](RECIPE.md) has setup, every 
 | Plan limits (`/usage` every 3 min) | `mods/squirrel-panel/usage.js` |
 | Reviews, triage, CC button | `mods/squirrel-panel/reviews.js`, `table.js` |
 | AI review tags | `mods/squirrel-topbar/triage-ai.js`, `review-triage.md` |
+| Answers to your comments | `mods/squirrel-topbar/answers.js`, `mods/squirrel-answers/` |
 | My PRs, merge queue | `mods/squirrel-panel/my-prs.js` |
 | Devboxes | `mods/squirrel-panel/devboxes.js`, `mods/squirrel-topbar/devboxes.js` |
 | Visualizer | `mods/squirrel-panel/visualizer.js` |

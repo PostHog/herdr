@@ -50,6 +50,7 @@ One row per PostHog devbox: status, instance type and region, time until it auto
 - **✅ (done)**: hide it for good. **👀 (watch)**: hide it until new commits, a new comment or a new request, then it comes back with an amber edge and an amber ring around its 👀. Both are drawn faint until ticked. The row shows the tick, then fades out. Ticking the last one plays confetti (`mods/squirrel-confetti/`).
 - At most 10 rows show; the rest scroll under a sticky header.
 - **Stacks**: a PR based on another PR's branch sits right under it, indented, with `stack 2/3`. The stack sorts where its highest-ranked PR would. A PR stacked on one that isn't in your queue shows `on #N`, which opens that PR. Branches come from the same GitHub query; the parent's number is one extra lookup.
+- **Answers to your comments**: `mods/squirrel-topbar/answers.js` finds them on each refresh. It searches PRs by others where you commented or reviewed in the last 14 days, without comment text. It then fetches the text only for PRs where a person posted after your latest comment there. An answer is a later comment or review text from the PR's author, from anyone who @-mentions you, or from anyone who quotes a sentence of yours (20 characters or more). Bots, `/` commands and the author's comments that start by @-mentioning someone else don't count. A banner over Reviews opens `mods/squirrel-answers/`, and ✅ there ticks one off (`squirrel.answers-seen`, kept 30 days).
 - **Merged without your review**: below the open PRs, PRs from the last week that asked for you by name and merged before you reviewed. Team requests don't count. Click a row to see who asked and who reviewed instead; its ✅ hides it. The section shows only while one is unchecked.
 
 ### My PRs (`mods/squirrel-panel/my-prs.js`)
@@ -131,6 +132,6 @@ Context % and session cost come from Claude Code's statusline input, and so do l
 
 ## For agents changing this
 
-- Shared state keys: `squirrel.github` (PR lists, written by the top bar), `squirrel.triaged`, `squirrel.visited`, `squirrel.view`, `squirrel.pane-names`, `squirrel.review-panes`, `squirrel.review-sessions`, `squirrel.standup-pane`, `squirrel.settings`, `squirrel.clis` (whether `agy` and `codex` are installed), `squirrel.ai-triage`, `squirrel.ai-triage-feedback`, `squirrel.seen` (when you last opened each Reviews row, for the blue dot).
+- Shared state keys: `squirrel.github` (PR lists, written by the top bar), `squirrel.triaged`, `squirrel.visited`, `squirrel.view`, `squirrel.pane-names`, `squirrel.review-panes`, `squirrel.review-sessions`, `squirrel.standup-pane`, `squirrel.settings`, `squirrel.clis` (whether `agy` and `codex` are installed), `squirrel.ai-triage`, `squirrel.ai-triage-feedback`, `squirrel.seen` (when you last opened each Reviews row, for the blue dot), `squirrel.answers-seen` (answers you've ticked off).
 - The top bar owns fetching. The panel only reads `squirrel.github`, so a different fetcher can feed it.
 - Panel views are mixins on one `View`: `agents.js`, `reviews.js`, `my-prs.js`, with `table.js` for the shared cells and `shared.js` for constants.

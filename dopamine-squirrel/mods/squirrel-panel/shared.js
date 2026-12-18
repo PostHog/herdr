@@ -10,6 +10,8 @@ export const REVIEW_PANES = "squirrel.review-panes";
 export const VISITED = "squirrel.visited";
 export const REVIEW_SESSIONS = "squirrel.review-sessions";
 export const SETTINGS = "squirrel.settings";
+// Answers to my comments that I've ticked off (squirrel-topbar answers.js finds them, squirrel-answers shows them).
+export const ANSWERS_SEEN = "squirrel.answers-seen";
 
 export const ROW = 28, HEADER = 28, COLS = 22, MAX_ROWS = 10, LINE = 18;
 export const STALE_MS = 48 * 3600 * 1000;
