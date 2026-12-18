@@ -1,7 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { agents, panes, terminals, run, theme, setAgentOrder, shared, setShared, home, exec, openOverlay } from "herdr";
-import { REVIEW_SESSIONS } from "./shared.js";
+import { REVIEW_SESSIONS, ANSWERS_SEEN } from "./shared.js";
+import { clouds, skyBase, sky } from "./sky.js";
 
 const AI_TRIAGE = "squirrel.ai-triage";
 const REVIEW_PICK = "squirrel.review-pick";
@@ -11,6 +12,7 @@ const SEEN = "squirrel.seen";
 import { NAMES, VIEW, GITHUB, TRIAGED, REVIEW_PANES, VISITED, ROW, HEADER, COLS, MAX_ROWS, LINE, STALE_MS, CARD_W, CARD_H, GAP, now, settings, ago, order, newest } from "./shared.js";
 
 const LEAVE_MS = 550;
+const ANSWERS_H = 32;
 // Antigravity on the Google AI Ultra plan, offered next to the Claude subscriptions for a fresh review.
 const AGY = "agy", GEMINI_MODEL = "gemini-4-neon-high";
 const AGY_PROFILE = { name: "Antigravity", configDir: AGY, tone: 2 };
@@ -167,6 +169,24 @@ export const reviewViews = {
       delete this.starting[pr.url];
       cx.notify();
     });
+  },
+
+  // The banner over Reviews when someone answered a comment of mine, in squirrel-answers' sky look: a pale
+  // sky with small clouds drifting through (the panel redraws for the tab-bar strip, so they move), and who answered.
+  answersBanner(answers, t) {
+    const now = Date.now() / 1000, base = skyBase(t.background, 0.07), hover = skyBase(t.background, 0.1);
+    const who = [...new Set(answers.map((a) => settings().nicknames?.[a.who] ?? a.who))];
+    return h_flex().id("answers").relative().h(ANSWERS_H).mb(6).mx(2).rounded(8).overflow_hidden().cursor_pointer()
+      .bg(base).border(1).border_color(sky(0.35)).hover((s) => s.bg(hover))
+      .on_click(() => run("mod.open", { name: "squirrel-answers" }))
+      .children(clouds(now, 2400, ANSWERS_H, base, { count: 22, min: 34, max: 62, faint: 0.07, near: 0.15, wisps: 10 }))
+      .child(h_flex().relative().size_full().px(12).gap(10).items_center()
+        .child(div().text_size(15).child("💬"))
+        .child(div().flex_none().text_size(13).font_semibold().text_color(sky())
+          .child(`${answers.length} ${answers.length === 1 ? "answer" : "answers"} to your comments`))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.foreground).opacity(0.85).child(who.join(" · ")))
+        .child(div().flex_none().px(10).h(22).flex().items_center().rounded(11).text_size(11.5).font_semibold()
+          .bg(skyBase(t.background, 0.2)).text_color(sky()).child("Read them ›")));
   },
 
   // mode "done": hidden for good. "watch": hidden until new commits, a new comment or a re-request. null: untriaged.
@@ -481,7 +501,12 @@ export const reviewViews = {
       .child(this.emojiToggle("watch-sprint", "👀", false, (cx) => { setShared(TRIAGED, { ...(shared(TRIAGED) ?? {}), [sprint.url]: { at: Date.now(), watch: true } }); cx.notify(); },
         t, "Watch: hide it until someone comments", null, TICK_W));
     if (sprint) content += ROW;
+    // Answers to my comments in other people's PRs: a glowing banner that opens them (squirrel-answers).
+    const ticked = shared(ANSWERS_SEEN) ?? {}, answers = (gh.answers ?? []).filter((a) => !ticked[a.url]);
+    const answersRow = answers.length > 0 && this.answersBanner(answers, t);
+    if (answersRow) content += ANSWERS_H + 6;
     const body = v_flex().px(4).py(2)
+      .when(Boolean(answersRow), (el) => el.child(answersRow))
       .when(Boolean(sprintRow), (el) => el.child(sprintRow))
       .when(Boolean(gh.at) && open.length === 0, (el) => el.child(div().px(8).h(ROW).flex().items_center().text_size(12).text_color(t.dim).child("Nothing waiting on you")))
       .children(rows.map(row))

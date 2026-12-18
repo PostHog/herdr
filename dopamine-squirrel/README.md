@@ -22,7 +22,9 @@ The coffee cup keeps your Mac awake: click it on and off, right-click for a time
 
 ![Pane headers](screenshots/pane-headers.png)
 
-Each Claude pane shows its account's dragon, model and effort. Click the dragon to move that conversation to your other account, same history. It asks first, because the whole conversation is copied to that account. Antigravity (blue) and Codex (orange) panes get a dragon too, but can't move. A collapsed pane with a reply you haven't opened gets a glowing Unread chip. Work Claude left running in the background shows as quiet text ("1 shell in background"), so the spinner only means it's replying.
+Each Claude pane shows its account's dragon, model and effort. Click the dragon to move that conversation to your other account, same history. If Claude is mid-task it stops, then carries on there. It asks first, because the whole conversation is copied to that account. Antigravity (blue) and Codex (orange) panes get a dragon too, but can't move. A collapsed pane with a reply you haven't opened gets a glowing Unread chip. Work Claude left running in the background shows as quiet text ("1 shell in background"), so the spinner only means it's replying.
+
+<img src="screenshots/switch-dialog.png" alt="Move this conversation to work-2?" width="418">
 
 ## New pane · `cmd-t`
 
@@ -57,6 +59,12 @@ Stacked PRs stay together in Reviews, bottom of the stack first, children indent
 Team review requests get an AI tag: **You care** or **Not important**. Click a tag to flip it, and expand the row to add a note on why. The tagger reads your rules, `~/.config/herdr-app/review-triage.md` (copy `mods/squirrel-topbar/review-triage.md` to start), which only you edit, plus every PR you've flipped or noted, word for word, as examples that outrank the rules. A new flip or note re-tags the open PRs. Tagging runs `claude -p` with no tools on your default Claude login.
 
 Below them, PRs that asked for you by name, or team PRs tagged You care, that merged without your review, to glance at and tick off.
+
+![Answers to your comments](screenshots/answers-banner.png)
+
+<img src="screenshots/answers.png" alt="Answers to your comments" width="726">
+
+When someone answers a comment you left in another person's PR, a banner with drifting clouds appears at the top of Reviews, even if you already ticked that PR off. It covers comments in the PR's main conversation and the text of your reviews, not comments on code lines. An answer is a later comment from the PR's author, or from anyone who @-mentions you or quotes you. Bots and commands like `/trunk merge` don't count. Click the banner to read who answered, what they said and what you'd written. ✅ ticks an answer off for good, and Esc keeps the rest for later. It looks back 14 days.
 
 ## My PRs · `cmd-4`
 
@@ -111,6 +119,7 @@ Setting this up or taking a part of it? [RECIPE.md](RECIPE.md) has setup, every 
 | Plan limits (`/usage` every 3 min) | `mods/squirrel-panel/usage.js` |
 | Reviews, triage, CC button | `mods/squirrel-panel/reviews.js`, `table.js` |
 | AI review tags | `mods/squirrel-topbar/triage-ai.js`, `review-triage.md` |
+| Answers to your comments | `mods/squirrel-topbar/answers.js`, `mods/squirrel-answers/` |
 | My PRs, merge queue | `mods/squirrel-panel/my-prs.js` |
 | Devboxes | `mods/squirrel-panel/devboxes.js`, `mods/squirrel-topbar/devboxes.js` |
 | Visualizer | `mods/squirrel-panel/visualizer.js` |

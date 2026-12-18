@@ -3,6 +3,7 @@ import { shared, setShared, exec, appHome } from "herdr";
 import { squirrelSettings } from "./settings.js";
 import { cloudTaskPrs } from "./cloud.js";
 import { AI_TRIAGE } from "./triage-ai.js";
+import { maybeAnswered, findAnswers, ANSWER_DAYS, ANSWERS_SEEN } from "./answers.js";
 
 const mergedDays = () => squirrelSettings().mergedDays;
 // Cuts text without splitting an emoji: Herdr can't store half of one, and setShared throws on it.
@@ -311,15 +312,40 @@ async function sprintIssue(me, teams) {
   return { url: n.url, number: n.number, title: n.title, author: n.author?.login ?? "ghost", lastCommentAt: n.comments.nodes.at(-1)?.createdAt ?? null };
 }
 
+// Answers to my comments in other people's PRs (answers.js). A light pass over the PRs I commented on or
+// reviewed lately, without comment text, then the text only for PRs where a person posted after my latest comment.
+// Both searches: a review's text doesn't make me a "commenter" to GitHub's search.
+const ANSWER_FIELDS = `number url title repository { nameWithOwner } author { login }
+      comments(last: 100) { nodes { author { __typename login } createdAt bodyText url } }
+      reviews(last: 100) { nodes { author { __typename login } state submittedAt bodyText url } }`;
+async function fetchAnswers() {
+  const me = (await ghGraphql("query { viewer { login } }")).viewer.login;
+  const since = new Date(Date.now() - ANSWER_DAYS * 864e5).toISOString().slice(0, 10);
+  const light = (kind) => (after) => `query { list: search(query: "is:pr archived:false ${kind}:@me -author:@me updated:>=${since}${hide()}", type: ISSUE, first: 50${after ? `, after: "${after}"` : ""}) {
+    pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { url author { login }
+      comments(last: 100) { nodes { author { __typename login } createdAt } }
+      mine: reviews(last: 30, author: ${JSON.stringify(me)}) { nodes { submittedAt bodyText } }
+      reviews(last: 100) { nodes { author { __typename login } submittedAt } } } } } }`;
+  const [commented, reviewed] = await Promise.all([ghPages(light("commenter"), 3), ghPages(light("reviewed-by"), 3)]);
+  const prs = new Map([...commented.list.nodes, ...reviewed.list.nodes].filter((n) => n?.url).map((n) => [n.url, n]));
+  const urls = [...prs.values()].filter((n) => maybeAnswered(n, me)).map((n) => n.url);
+  const answers = [];
+  for (let i = 0; i < urls.length; i += 10) {
+    const d = await ghGraphql(`query { ${urls.slice(i, i + 10).map((u, j) => `p${j}: resource(url: ${JSON.stringify(u)}) { ... on PullRequest { ${ANSWER_FIELDS} } }`).join("\n")} }`);
+    for (const n of Object.values(d)) if (n?.url) answers.push(...findAnswers(n, me));
+  }
+  return answers.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
 async function fetchGhOnce() {
   const prev = shared("squirrel.github") ?? {};
   setShared("squirrel.github", { ...prev, loading: true });
   const [notesResult, ...results] = await Promise.allSettled([
     exec("gh", ["api", "notifications?participating=true&all=true&per_page=100"], { timeout: 60000 }),
     ghPages(GH_QUERIES.reviews, 5), ghPages(GH_QUERIES.reviewed, 2), ghPages(GH_QUERIES.mine, 5),
-    ghGraphql(GH_QUERIES.merged()), ghGraphql(GH_QUERIES.skipped()),
+    ghGraphql(GH_QUERIES.merged()), ghGraphql(GH_QUERIES.skipped()), fetchAnswers(),
   ]);
-  const [reviews, reviewed, mine, merged, skipped] = results;
+  const [reviews, reviewed, mine, merged, skipped, answers] = results;
   // GitHub inbox threads I'm part of, keyed "owner/repo#number" (reason: mention, comment, review_requested…).
   const notes = new Map();
   let threads = [];
@@ -418,6 +444,7 @@ async function fetchGhOnce() {
     }
     next.skipped.sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt));
   }
+  take(answers, "answers", (list) => list);
   next.mergedDays = mergedDays();
   // PRs your PostHog cloud tasks opened (a bot authors them): add them to My PRs, tagged, and out of Reviews.
   const cloud = await cloudTaskPrs().catch(() => []);
@@ -448,6 +475,9 @@ async function fetchGhOnce() {
   const triaged = shared("squirrel.triaged") ?? {}, cutoff = Date.now() - 60 * 24 * 3600 * 1000;
   const kept = Object.fromEntries(Object.entries(triaged).filter(([, at]) => (at?.at ?? at) > cutoff));
   if (Object.keys(kept).length !== Object.keys(triaged).length) setShared("squirrel.triaged", kept);
+  // Ticked answers are kept a month, past the ANSWER_DAYS that an answer stays found.
+  const ticked = shared(ANSWERS_SEEN) ?? {}, recent = Object.fromEntries(Object.entries(ticked).filter(([, at]) => at > Date.now() - 30 * 864e5));
+  if (Object.keys(recent).length !== Object.keys(ticked).length) setShared(ANSWERS_SEEN, recent);
   // Teammate-reviewed PRs come from outside the searches, so hidden repos are dropped here too.
   const skip = hidden();
   for (const k of ["prs", "mine"]) if (next[k]) next[k] = next[k].filter((p) => !skip.has(p.repo));
