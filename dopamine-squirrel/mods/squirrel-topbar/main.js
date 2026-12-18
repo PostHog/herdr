@@ -77,7 +77,8 @@ export default class SquirrelTopbar extends View {
         const due = await tickHerdr().catch(() => []);
         // Also picks up changes made outside Herdr (the background job, or the file edited by hand).
         if (!due.length) await refreshReminders().catch(() => null);
-        for (const r of due) notify({ title: "Reminder", body: r.task, level: "info", timeout: 0, action: { name: "squirrel-topbar.reminders_open" } });
+        // 10 minutes. With a timeout of 0 Herdr closes it at once.
+        for (const r of due) notify({ title: "Reminder", body: r.task, level: "info", timeout: 600000, action: { name: "squirrel-topbar.reminders_open" } });
         await cx.sleep(30000);
       }
     });
@@ -134,9 +135,9 @@ export default class SquirrelTopbar extends View {
         if (c === "switch_account" || c?.name === "switch_account") {
           const terminal = this.switchTerminal;
           this.switchTerminal = null;
-          cx.spawn(async (cx) => {
-            const why = await switchAccount(terminal, squirrelSettings().claudeProfiles ?? []).catch((e) => String(e?.message ?? e));
-            if (why) notify({ title: "Couldn't move the conversation", body: why, level: "error", timeout: 0 });
+          cx.spawn(async () => {
+            const failed = await switchAccount(terminal, squirrelSettings().claudeProfiles ?? []).catch((e) => ({ why: String(e?.message ?? e) }));
+            if (failed) this.switchFailed(failed);
           });
         }
         if (c === "remind" || c?.name === "remind") this.openRemind(cx);
@@ -329,11 +330,17 @@ export default class SquirrelTopbar extends View {
     this.switchTerminal = clicked && Date.now() - clicked.at < 5000 ? clicked.terminal : null;
     const from = profiles[(shared("squirrel.terminal-claude")?.[this.switchTerminal]?.account ?? 0) - 1];
     const to = from && otherProfile(from.configDir, profiles);
-    if (!to) return notify({ title: "Couldn't move the conversation", body: "Couldn't tell which subscription this pane is on.", level: "error" });
-    openOverlay({ mod: "confirm", kind: "dialog", width: 380, height: 210, props: {
+    if (!to) return this.switchFailed({ why: "Couldn't tell which subscription this pane is on." });
+    openOverlay({ mod: "confirm", kind: "dialog", width: 380, height: 250, props: {
       title: `Move this conversation to ${to.name}?`,
-      detail: `Claude restarts in this pane on ${to.name}, with the same history, model and effort. The whole conversation is copied to that account. Anything typed but not sent is lost.`,
+      detail: `Claude restarts on ${to.name} with the same history, model and effort. If it's in the middle of something, it stops and then carries on. `
+        + "The whole conversation is copied to that account. Commands running in the background stop, and anything typed but not sent is lost.",
       command: { name: "squirrel-topbar.switch_account" } } });
+  }
+
+  // A dialog, not a notification: those cut the reason off after one line.
+  switchFailed({ why, command }) {
+    openOverlay({ mod: "squirrel-error", kind: "dialog", width: 560, height: 320, props: { title: "Couldn't move the conversation", why, command } });
   }
 
   // One click starts the standup: Claude (standupCommand) with the standup skill from the PostHog MCP. A second click focuses that pane.

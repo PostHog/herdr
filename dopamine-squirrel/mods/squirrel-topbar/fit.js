@@ -65,6 +65,20 @@ async function animate(cx, column, filler, from, to) {
   column.forEach((p, i) => { known[p.pane] = { px: Math.round(i === filler ? rest : to[i]), rows: after[i] }; });
 }
 
+const shut = (px) => px <= HEADER + 5;
+// Open panes get weights relative to the smallest one (see animate); shut ones stay at their header.
+function setHeights(ids, px) {
+  const open = px.filter((v) => !shut(v)), unit = Math.max(1, Math.min(...open));
+  if (open.length) ids.forEach((id, i) => run("layout.resize", shut(px[i]) ? { id, px: HEADER } : { id, weight: Math.max(1, px[i]) / unit }));
+}
+
+// Remembers the heights in `pane`'s column. Call what it returns to put them back once another pane has taken its place.
+export async function holdHeights(pane) {
+  const tab = panes().find((p) => p.pane === pane)?.tab;
+  const column = panes().filter((p) => p.tab === tab), px = await measure(column);
+  return (instead) => setHeights(column.map((p) => (p.pane === pane ? instead : p.pane)), px);
+}
+
 // cmd-alt-shift-up / -down: the focused pane trades places with its neighbour and each keeps its own
 // height. Herdr's own swap leaves the heights with the slots, so an open pane moved past a shut one shuts.
 let moves = [];
@@ -81,15 +95,14 @@ export function movePane(direction, cx) {
       if (at < 0 || column[at].zoomed) return;
       // A pane keeps its id and its height when it moves, so both are read once. panes() can still show the
       // old order for a moment after a swap, so where the pane is now is counted here, not read back.
-      const me = column[at].pane, px = await measure(column), shut = (v) => v <= HEADER + 5;
-      const open = px.filter((v) => !shut(v)), unit = Math.max(1, Math.min(...open));
+      const me = column[at].pane, px = await measure(column);
       for (;;) {
         while (moves.length) {
           const direction = moves.shift(), to = at + (direction === "up" ? -1 : 1);
           if (to < 0 || to >= column.length) continue;
           run("pane.swap", { pane: me, direction });
           at = to;
-          if (open.length) column.forEach((p, i) => run("layout.resize", shut(px[i]) ? { id: p.pane, px: HEADER } : { id: p.pane, weight: Math.max(1, px[i]) / unit }));
+          setHeights(column.map((p) => p.pane), px);
           await cx.sleep(30);
         }
         await cx.sleep(250);

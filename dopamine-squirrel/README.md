@@ -22,7 +22,7 @@ The coffee cup keeps your Mac awake: click it on and off, right-click for a time
 
 ![Pane headers](screenshots/pane-headers.png)
 
-Each Claude pane shows its account's dragon, model and effort. Click the dragon to move that conversation to your other account, same history. It asks first, because the whole conversation is copied to that account. Antigravity (blue) and Codex (orange) panes get a dragon too, but can't move. A collapsed pane with a reply you haven't opened gets a glowing Unread chip. Work Claude left running in the background shows as quiet text ("1 shell in background"), so the spinner only means it's replying.
+Each Claude pane shows its account's dragon, model and effort. Click the dragon to move that conversation to your other account, same history. If Claude is mid-task it stops, then carries on there. It asks first, because the whole conversation is copied to that account. Antigravity (blue) and Codex (orange) panes get a dragon too, but can't move. A collapsed pane with a reply you haven't opened gets a glowing Unread chip. Work Claude left running in the background shows as quiet text ("1 shell in background"), so the spinner only means it's replying.
 
 ## New pane · `cmd-t`
 
