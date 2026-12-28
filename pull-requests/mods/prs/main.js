@@ -1002,7 +1002,6 @@ export default class Prs extends View {
     const rows = [];
     const groups = this.mineGroups(prs);
     const columnsFit = this.wideLayout();
-    const primaryRepo = [...new Set(prs.map((pr) => pr.repo))].sort((a, b) => this.repoIndex(a) - this.repoIndex(b))[0];
     for (const part of splitByNeed(this, groups)) {
       rows.push(div().px(2).child(section(t, `${part.label} · ${part.groups.reduce((sum, group) => sum + group.members.length, 0)}`)));
       for (const group of part.groups) {
@@ -1013,7 +1012,7 @@ export default class Prs extends View {
           const id = `prs-wm-${pr.repo}-${pr.number}`;
           const progress = progressLine(this, t, pr, group);
           const { next, entry } = nextFor(this, pr, group);
-          const meta = `${pr.repo === primaryRepo ? "" : pr.repo}#${pr.number}${pr.mine ? "" : ` · @${pr.author}`} · opened ${ago(pr.createdAt)} · updated ${ago(pr.updatedAt)}`;
+          const meta = `${pr.repo}#${pr.number}${pr.mine ? "" : ` · @${pr.author}`} · opened ${ago(pr.createdAt)} · updated ${ago(pr.updatedAt)}`;
           rows.push(this.wideRow(t, id, pr, "mine", group.members.length > 1 ? 1 : 0,
             [
               h_flex().gap(6).items_center().child(prIcon(this, t, pr, { group })).child(div().flex_1().min_w(0).child(this.titleLine(t, pr, isQuiet(this, part, pr, group)))),

@@ -257,7 +257,7 @@ function linkIcons(view, t, id, pr) {
     .child(hoverIcon(t, `${id}-open`, svg(ICON("external")).size(13), "Open on GitHub", () => view.act("open", pr)));
 }
 
-function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = false, showRepo = false } = {}) {
+function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = false } = {}) {
   const progress = scope === "mine" ? progressLine(view, t, pr, group) : null;
   const id = `prs-sb-${scope}-${pr.repo}-${pr.number}`;
   return v_flex()
@@ -285,7 +285,7 @@ function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = f
         .when(view.hovered === id, (el) => el.child(linkIcons(view, t, id, pr))),
     )
     .when(scope === "mine", (el) => el.child(div().pl(19).child(gateStrip(t, id, gatesFor(view, pr, group, scope)))))
-    .child(div().pl(19).child(statusLine(view, t, pr, { scope, group, number: `${showRepo ? pr.repo.split("/")[1] : ""}#${pr.number}`, priorityChip: false })))
+    .child(div().pl(19).child(statusLine(view, t, pr, { scope, group, number: `${pr.repo.split("/")[1]}#${pr.number}`, priorityChip: false })))
     .when(Boolean(progress), (el) => el.child(div().pl(19).child(progress)));
 }
 
@@ -358,19 +358,17 @@ export function sidebarMine(view, t) {
     return [view.placeholder(t, null, drafts ? `No open PRs besides ${drafts} hidden draft${drafts === 1 ? "" : "s"}.` : "No open PRs in your repos.")];
   }
   const groups = stackGroups(prs).sort((a, b) => view.repoIndex(a.repo) - view.repoIndex(b.repo));
-  const primaryRepo = groups[0].repo;
   const rows = [];
   for (const part of splitByNeed(view, groups)) {
     const foldId = `mine:${part.id}`;
     rows.push(foldHeader(view, t, foldId, part.label, part.groups.reduce((sum, group) => sum + group.members.length, 0)));
     if (view.folded.has(foldId)) continue;
     for (const group of part.groups) {
-      const showRepo = group.repo !== primaryRepo;
       if (group.members.length > 1) {
         rows.push(stackHeader(view, t, group, { foldable: true }));
         if (view.folded.has(stackFoldId(group))) continue;
-        for (const member of [...group.members].reverse()) rows.push(prRow(view, t, member.pr, { depth: 1, group, quiet: isQuiet(view, part, member.pr, group), showRepo }));
-      } else rows.push(prRow(view, t, group.members[0].pr, { group, quiet: isQuiet(view, part, group.members[0].pr, group), showRepo }));
+        for (const member of [...group.members].reverse()) rows.push(prRow(view, t, member.pr, { depth: 1, group, quiet: isQuiet(view, part, member.pr, group) }));
+      } else rows.push(prRow(view, t, group.members[0].pr, { group, quiet: isQuiet(view, part, group.members[0].pr, group) }));
     }
   }
   return rows;
