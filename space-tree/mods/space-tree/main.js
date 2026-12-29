@@ -10,6 +10,7 @@ import { props, spaces, panes, terminals, machines, focused, run, openOverlay, e
 // Herdr releases before layout options lack this export, and a missing named import fails the whole module.
 import * as herdr from "herdr";
 import { loadEvents, workOf, prsByAgent } from "./agent-links.js";
+import { PALETTE_NAME, randomColor, toPalette, inkOn } from "./colors.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -26,7 +27,6 @@ const RAIL_CELL = 32;
 
 // The same avatar colors as Herdr's spaces list, from the same shared map.
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
-const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 
 // Coder's default ssh hosts end in .coder; `hogli devbox:setup` writes coder.<workspace> instead.
 const isDevbox = (machine) => /\.coder$|^coder\.[^.]/.test(machine?.target ?? "");
@@ -260,6 +260,12 @@ export default class SpaceTree extends View {
     for (const key of Object.keys(this.git)) if (!wanted.has(key)) { delete this.git[key]; delete this.gitAt[key]; }
   }
 
+  sharePrSpaces(sp, prsOf, paneOf) {
+    const spaceOfTab = new Map(sp.flatMap((s) => s.tabs.map((tab) => [tab.id, s.id])));
+    const bySpace = Object.fromEntries([...prsOf].flatMap(([address, prs]) => prs.map((pr) => [`${pr.repo}#${pr.number}`, spaceOfTab.get(paneOf.get(address)?.tab)])).filter(([, space]) => space).sort(([a], [b]) => a.localeCompare(b)));
+    if (JSON.stringify(bySpace) !== JSON.stringify(shared("space-tree.prs") ?? {})) setShared("space-tree.prs", bySpace);
+  }
+
   cwdOf(p) {
     return p.cwd ?? this.termCwd[p.terminal] ?? null;
   }
@@ -271,8 +277,12 @@ export default class SpaceTree extends View {
     let changed = Object.keys(kept).length !== Object.keys(stored).length;
     for (const s of sp) {
       if (kept[s.id] || s.name === "~") continue;
-      const uses = (c) => Object.values(kept).filter((v) => v === c).length;
-      kept[s.id] = PALETTE.reduce((best, c) => (uses(c) < uses(best) ? c : best));
+      kept[s.id] = randomColor(kept);
+      changed = true;
+    }
+    if (sp.length && localStorage.getItem("palette") !== PALETTE_NAME) {
+      localStorage.setItem("palette", PALETTE_NAME);
+      Object.assign(kept, toPalette(kept));
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
@@ -472,7 +482,7 @@ export default class SpaceTree extends View {
         ? h_flex().size(18).flex_none().items_center().justify_center().child(div().size(9).rounded(3).bg(color?.startsWith("#") ? color : t[color] ?? fill))
         : !glyph && avatar
         ? image(avatar).size(18).flex_none().rounded(5)
-        : h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_color("#ffffff")
+        : h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_color(/^#[0-9a-f]{6}$/i.test(fill) ? inkOn(fill) : "#ffffff")
           .child(glyph ? svg(`${LUCIDE_DIR}/icons/${glyph}.svg`).size(12) : div().text_size(10.5).font_bold().child([...s.name][0]?.toUpperCase() ?? "?")))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(s.name))
       .when(!open && Boolean(top), (el) => el.child(this.status(t, top)))
@@ -602,8 +612,6 @@ export default class SpaceTree extends View {
     const glyphs = this.lucide ? shared("space-tree.icons") ?? {} : {};
     const avatars = shared("space-tree.avatars") ?? {};
     const openPrs = (shared("prs.cache.mine")?.prs ?? []).filter((pr) => pr.state === "OPEN" && pr.mine);
-    if (narrow()) return this.rail(t, sp);
-
     const ps = panes();
     const all = terminals().filter((k) => k.state === "live");
     const paneOf = new Map(ps.filter((p) => p.terminal).map((p) => [p.terminal, p]));
@@ -634,6 +642,9 @@ export default class SpaceTree extends View {
       return { address: p.terminal, tab_name: tabName.get(p.tab), status: p.status, on: machine || null, git: g ? { ...g, repo: this.remotes[`${machine}\0${g.top}`]?.repo ?? null } : null, work: this.work[p.terminal] ?? null };
     });
     const prsOf = prsByAgent(openPrs, matchable, (pr) => `#${pr.number}`);
+    this.sharePrSpaces(sp, prsOf, paneOf);
+    if (narrow()) return this.rail(t, sp);
+
     const sharing = new Map();
     for (const agent of matchable) {
       if (!agent.git || agent.git.linked) continue;

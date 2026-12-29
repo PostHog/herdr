@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popover } from "gpui-base";
-import { theme, props, openOverlay, closeOverlay, shared, setShared, run, machines, notify, layout, nextCommand, focused, window } from "herdr";
+import { theme, props, openOverlay, closeOverlay, shared, setShared, run, machines, notify, layout, nextCommand, focused, window, spaces } from "herdr";
 import { loadStore, store, updateStore, prKey, newId } from "./store.js";
 import { fetchMyPrs, fetchReviews, fetchDetail, statusPill, needsReview, readyToMerge, comparePriority, isOrgWide, ownerOf, applyTrunk, rateLimitPause, RateLimited } from "./github.js";
 import { mergePr, markReady, updateBranch, rerunFailed, approvePr, postFindingsReview, resolveThread, openUrl, copyText, markdownLink, toggleWatch, toggleHidden, report, usesTrunk, isTrunkPr, mergesThroughQueue } from "./actions.js";
@@ -10,9 +10,10 @@ import { loadConfig, config, updateConfig, configPath, machineLabel } from "./co
 import { forgetCheckouts, checkoutFor } from "./runner.js";
 import { loadTrunk, dequeue, resetTrunk } from "./trunk.js";
 import { fetchServices, isIncident, queueService, statusOverview } from "./status.js";
-import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, splitByNeed, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
-import { visualAsks, stackGroups, withoutDraftStacks, step, queueFor, withTrunkQueue } from "./steps.js";
-import { openClaude, pasteIntoClaude, CLAUDE_ICON } from "./claude.js";
+import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, splitByNeed, spaceMark, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
+import { spaceByPr, moveToSpace, unsavedSpaces, findSpace } from "./spaces.js";
+import { visualAsks, stackGroups, withoutDraftStacks, step, queueFor, withTrunkQueue, fixable } from "./steps.js";
+import { openClaude, pasteIntoClaude, spaceWithPrTab, recentBranchSpaces, CLAUDE_ICON } from "./claude.js";
 import { ago, button, iconButton, glyphButton, textIconButton, chip, badge, section, empty, field, menuItem, SPINNER, tone, TEXT, tint, avatar, countPill, codePill, gateStrip, titleText, readable } from "./ui.js";
 import { readiness, groupChecks, rowMatches, tallyChecks, tallyText, tallyLabel, worstBucket, mergeStateNote, changeShape, parseMarkdown } from "./sheet.js";
 
@@ -26,6 +27,10 @@ const STALE_AFTER_MS = 20000;
 const UNFOCUSED_SLOWDOWN = 3;
 const CLAUDE_REQUEST = "prs.claude.request";
 const CLAUDE_REQUEST_TTL_MS = 15000;
+const ACTION_REQUEST = "prs.action.request";
+const ACTION_REQUEST_TTL_MS = 15000;
+const ACTION_REQUEST_EVERY_MS = 200;
+const RUNS_IN_A_CLOSING_MENU = new Set(["details", "open", "space"]);
 const CHECK_SHOWN_MS = 1000;
 const CHECKED_ACTIONS = new Set(["copyLink", "open"]);
 const VIEW_STACK = "pr-center";
@@ -191,7 +196,6 @@ export const NAMED = {
   openUrl: (pr, event) => openUrl(pr.url, event),
   markReady: (pr) => act(pr, "ready", `Mark #${pr.number} ready for review`, () => markReady(pr)),
   updateBranch: (pr) => act(pr, "update", `Update #${pr.number}`, () => updateBranch(pr)),
-  rerunFailed: (pr) => act(pr, "rerun", `Rerun failed checks on #${pr.number}`, () => rerunFailed(pr)),
   fix: (pr) => act(pr, "fix", `Fix #${pr.number}`, async () => {
     const prompt = fixPrompt(pr);
     const started = await startFixSession(pr, prompt);
@@ -213,6 +217,7 @@ export const NAMED = {
     await toggleWatch(pr);
     return { ok: true, quiet: true };
   }),
+  space: (pr) => openSpaceMenu(pr),
   hide: (pr) => act(pr, "hide", "Hide", async () => {
     await toggleHidden(pr);
     return { ok: true, quiet: true };
@@ -233,6 +238,13 @@ function choose(name, pr, event) {
   return NAMED[name](pr, event);
 }
 
+const runInPanel = (name, pr) => setShared(ACTION_REQUEST, { name, pr, at: Date.now() });
+
+function chooseFromMenu(name, pr, event) {
+  if (CONFIRM[name] || RUNS_IN_A_CLOSING_MENU.has(name)) return choose(name, pr, event);
+  runInPanel(name, pr);
+}
+
 function menuEntries(pr, scope) {
   if (scope === "reviews") {
     return [
@@ -247,24 +259,31 @@ function menuEntries(pr, scope) {
     ];
   }
   return [
-    ["details", "Details"],
-    ["open", "Open on GitHub"],
-    ["copyLink", "Copy as Markdown link"],
-    ["claude", "Claude Code on this PR"],
-    ["fix", "Fix with Claude"],
+    fixable(pr) ? ["fix", "Fix with Claude"] : ["claude", "Claude Code on this PR"],
     ["agentReview", "Background review"],
     ...(pr.mine && pr.isDraft ? [["markReady", "Mark ready for review"]] : []),
     ...(pr.mine ? [["merge", isTrunkPr(pr) || usesTrunk(pr) ? "Send to merge queue…" : "Merge…"]] : []),
     ...(pr.mine && isTrunkPr(pr) ? [["dequeue", "Remove from merge queue…"]] : []),
     ["updateBranch", "Update branch"],
-    ["rerunFailed", "Rerun failed checks"],
-    ["watch", pr.watching ? "Stop watching" : "Watch"],
+    ["space", "Move to space…"],
   ];
 }
 
 function openMenu(pr, scope) {
   const count = menuEntries(pr, scope).length;
   openOverlay({ mod: "prs", kind: "popup", width: 250, height: 40 + count * 28, props: { mode: "menu", pr, scope } });
+}
+
+const stackOf = (pr) =>
+  (stackGroups(shared("prs.cache.mine")?.prs ?? []).find((group) => group.members.some((member) => samePr(member.pr, pr)))?.members ?? [{ pr }]).map((member) => member.pr);
+const moveStack = (pr, spaceId) => report("Move to space", async () => {
+  await updateStore((state) => moveToSpace(state, stackOf(pr), spaceId));
+  return { ok: true, quiet: true };
+});
+
+function openSpaceMenu(pr) {
+  const count = spaces().length + 1;
+  openOverlay({ mod: "prs", kind: "popup", width: 260, height: Math.min(40 + count * 28, 420), props: { mode: "spaceMenu", pr } });
 }
 
 function filterMatches(filter, pr) {
@@ -299,7 +318,7 @@ export default class Prs extends View {
     if (this.mode === "filter") this.initFilterEditor(p, cx);
     if (this.mode === "workflow") this.initWorkflowEditor(p, cx);
     if (this.mode === "addPr") this.initAddPr(cx);
-    if (["menu", "confirm"].includes(this.mode)) this.handle.focus();
+    if (["menu", "confirm", "spaceMenu"].includes(this.mode)) this.handle.focus();
   }
 
   initPanel(cx) {
@@ -373,11 +392,13 @@ export default class Prs extends View {
     this.wasOnPage = pageShown();
     this.seenOpenRequest = requested?.at ?? null;
     this.seenClaudeRequest = shared(CLAUDE_REQUEST)?.at ?? null;
+    if (this.leader) cx.timer.every(ACTION_REQUEST_EVERY_MS, () => this.answerActionRequest());
     cx.timer.every(1500, (cx) => {
       if (this.leader) this.publishStatus();
       if (this.leader) this.answerClaudeRequest();
       if (this.leader) this.refreshOnReturn(cx);
       if (this.leader) this.pollDue(cx);
+      if (this.leader) this.rememberSpaces();
       const refreshAll = shared("prs.refreshAll") ?? null;
       if (this.leader && refreshAll !== this.seenRefreshAll) {
         this.seenRefreshAll = refreshAll;
@@ -419,6 +440,14 @@ export default class Prs extends View {
     this.seenClaudeRequest = request.at;
     if (Date.now() - request.at > CLAUDE_REQUEST_TTL_MS) return;
     claudeOn(request.pr);
+  }
+
+  answerActionRequest() {
+    const request = shared(ACTION_REQUEST);
+    if (!request?.pr) return;
+    setShared(ACTION_REQUEST, null);
+    if (Date.now() - request.at > ACTION_REQUEST_TTL_MS) return;
+    NAMED[request.name]?.(request.pr);
   }
 
   refreshOnReturn(cx) {
@@ -747,6 +776,8 @@ export default class Prs extends View {
         return this.renderWorkflowEditor(t);
       case "addPr":
         return this.renderAddPr(t);
+      case "spaceMenu":
+        return this.renderSpaceMenu(t);
       case "pick":
         return this.renderPick(t);
       default:
@@ -771,9 +802,57 @@ export default class Prs extends View {
       .text_size(12.5)
       .child(div().px(8).pt(3).pb(5).text_size(11).text_color(t.dim).truncate().child(`#${p.pr.number} ${p.pr.title}`))
       .children(menuEntries(p.pr, p.scope).map(([name, label]) => menuItem(t, `prs-menu-${name}`, label, (event) => {
+        chooseFromMenu(name, p.pr, event);
         closeOverlay(p.overlay);
-        choose(name, p.pr, event);
       })));
+  }
+
+  spaceByPr() {
+    return spaceByPr(stackGroups(this.mine?.prs ?? []), store(), spaces());
+  }
+
+  async rememberSpaces() {
+    if (!this.mine || this.savingSpaces) return;
+    this.savingSpaces = true;
+    try {
+      const byAgent = shared("space-tree.prs") ?? {};
+      const open = new Set(spaces().map((space) => space.id));
+      const unplaced = this.mine.prs.filter((pr) => !open.has(store().foundInSpace[prKey(pr.repo, pr.number)]));
+      const found = Object.fromEntries(await Promise.all(unplaced.map(async (pr) => [prKey(pr.repo, pr.number), await findSpace(pr, { namedTab: spaceWithPrTab(pr), byAgent, spacesOnBranch: recentBranchSpaces })])));
+      const unsaved = (state) => unsavedSpaces(stackGroups(this.mine.prs), state, found, spaces());
+      const { movedToSpace, foundInSpace } = unsaved(store());
+      if (!Object.keys(movedToSpace).length && !Object.keys(foundInSpace).length) return;
+      await updateStore((state) => {
+        const next = unsaved(state);
+        Object.assign(state.movedToSpace, next.movedToSpace);
+        Object.assign(state.foundInSpace, next.foundInSpace);
+      });
+    } catch {
+    } finally {
+      this.savingSpaces = false;
+    }
+  }
+
+  async moveTo(spaceId) {
+    const { pr, overlay } = props();
+    await moveStack(pr, spaceId);
+    closeOverlay(overlay);
+  }
+
+  renderSpaceMenu(t) {
+    const { pr } = props();
+    const prs = stackOf(pr);
+    const current = spaceByPr([{ members: prs.map((item) => ({ pr: item })) }], store(), spaces()).get(prKey(pr.repo, pr.number));
+    const option = (id, label) => menuItem(t, `prs-space-${id ?? "none"}`, label, () => this.moveTo(id), id === current ? "✓" : null);
+    return this.escapable("prs-space-menu", v_flex())
+      .size_full()
+      .p(5)
+      .overflow_y_scrollbar()
+      .bg(t.popover)
+      .text_size(12.5)
+      .child(div().px(8).pt(3).pb(5).text_size(11).text_color(t.dim).truncate().child(prs.length > 1 ? `Move this stack of ${prs.length} to` : `Move #${pr.number} to`))
+      .children(spaces().map((space) => option(space.id, space.machine ? `${space.name} · ${space.machine}` : space.name)))
+      .child(option(null, "No space"));
   }
 
   renderPick(t) {
@@ -793,8 +872,8 @@ export default class Prs extends View {
     const p = props();
     const copy = CONFIRM[p.name](p.pr);
     const yes = () => {
+      runInPanel(p.name, p.pr);
       closeOverlay(p.overlay);
-      NAMED[p.name](p.pr);
     };
     return v_flex()
       .id("prs-confirm")
@@ -1030,9 +1109,9 @@ export default class Prs extends View {
     const prs = this.mineVisible().map((row) => row.pr);
     if (!prs.length) return [empty(t, "No PRs match.")];
     const rows = [];
-    const groups = this.mineGroups(prs);
     const columnsFit = this.wideLayout();
-    for (const part of splitByNeed(this, groups)) {
+    const bySpace = this.spaceByPr();
+    for (const part of splitByNeed(this, this.mineGroups(prs))) {
       rows.push(div().px(2).child(section(t, `${part.label} · ${part.groups.reduce((sum, group) => sum + group.members.length, 0)}`)));
       for (const group of part.groups) {
         const members = group.members.length > 1 ? [...group.members].reverse() : group.members;
@@ -1046,7 +1125,7 @@ export default class Prs extends View {
           rows.push(this.wideRow(t, id, pr, "mine", group.members.length > 1 ? 1 : 0,
             [
               h_flex().gap(6).items_center().child(prIcon(this, t, pr, { group })).child(div().flex_1().min_w(0).child(this.titleLine(t, pr, isQuiet(this, part, pr, group)))),
-              div().pl(19).min_w(0).truncate().text_size(TEXT.meta).text_color(t.dim).child(meta),
+              h_flex().gap(6).items_center().child(spaceMark(t, id, bySpace.get(group.id))).child(div().flex_1().min_w(0).truncate().text_size(TEXT.meta).text_color(t.dim).child(meta)),
             ],
             v_flex().w(statusWidth(columnsFit.gate)).flex_none().gap(5).child(statusLine(this, t, pr, { group, buttons: false })).child(gateStrip(t, id, gatesFor(this, pr, group), { segment: columnsFit.gate, height: 4 })).when(Boolean(progress), (el) => el.child(progress)),
             rowButtons(this, t, pr, { scope: "mine", next, entry, group }),

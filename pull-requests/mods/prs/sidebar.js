@@ -1,10 +1,12 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run } from "herdr";
+import { run, shared, spaces } from "herdr";
+import * as herdr from "herdr";
 import { comparePriority } from "./github.js";
 import { step, queueFor, stackGroups, layerWaitingOn, visualAsks, fixable } from "./steps.js";
 import { CLAUDE_ICON, agentOnPr, showTab } from "./claude.js";
 import { store } from "./store.js";
+import { orderBySpace } from "./spaces.js";
 import { ago, tone, actionButton, badge, gateStrip, titleText, TEXT } from "./ui.js";
 import { readiness } from "./sheet.js";
 import { mergesThroughQueue } from "./actions.js";
@@ -130,6 +132,21 @@ export function splitByNeed(view, groups) {
   ].filter((part) => part.groups.length);
 }
 
+const SPACE_ICONS = "data/space-tree-icon/lucide-0.460.0/icons";
+
+export function spaceMark(t, id, spaceId) {
+  const box = h_flex().w(13).h(18).flex_none().items_center().justify_center();
+  const space = spaces().find((candidate) => candidate.id === spaceId);
+  if (!space) return box;
+  const picked = shared("space.colors")?.[space.id];
+  const color = (picked?.startsWith("#") ? picked : t[picked]) ?? t.accent;
+  const glyph = herdr.layoutOptions?.().space_marks === "color" ? null : shared("space-tree.icons")?.[space.id];
+  return box
+    .id(`${id}-space`)
+    .tooltip(space.name)
+    .child(glyph ? svg(`${SPACE_ICONS}/${glyph}.svg`).size(12).text_color(color) : div().size(8).rounded(3).bg(color));
+}
+
 export const isQuiet = (view, part, pr, group) => part.id === "waiting" || (part.id === "needs" && !needsYou(view, pr, group));
 
 export function priorityBadge(t, pr) {
@@ -206,7 +223,7 @@ export function statusLine(view, t, pr, { scope = "mine", group = null, buttons 
     .gap(7)
     .items_center()
     .when(scope === "mine", (el) => el.flex_wrap())
-    .when(Boolean(number), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(number)))
+    .when(Boolean(number), (el) => el.child(h_flex().h(18).flex_none().items_center().text_size(TEXT.meta).text_color(t.dim).child(number)))
     .when(Boolean(next), (el) => el.child(div().flex_none().text_size(TEXT.chip).text_color(tone(t, next.tone)).child(next.label)))
     .when(Boolean(priority), (el) => el.child(priority))
     .when(scope !== "mine", (el) => el.child(div().min_w(0).flex_shrink_1().truncate().text_size(TEXT.meta).text_color(t.dim).child(`@${pr.author} · ${ago(pr.createdAt)}`)))
@@ -258,7 +275,7 @@ function linkIcons(view, t, id, pr) {
     .child(hoverIcon(t, `${id}-open`, glyph("open", "external"), "Open on GitHub", (event, cx) => view.actWithCheck("open", pr, event, cx)));
 }
 
-function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = false } = {}) {
+function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = false, space = null } = {}) {
   const progress = scope === "mine" ? progressLine(view, t, pr, group) : null;
   const id = `prs-sb-${scope}-${pr.repo}-${pr.number}`;
   return v_flex()
@@ -286,7 +303,13 @@ function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = f
         .when(view.hovered === id, (el) => el.child(linkIcons(view, t, id, pr))),
     )
     .when(scope === "mine", (el) => el.child(div().pl(19).child(gateStrip(t, id, gatesFor(view, pr, group, scope)))))
-    .child(div().pl(19).child(statusLine(view, t, pr, { scope, group, number: `${pr.repo.split("/")[1]}#${pr.number}`, priorityChip: false })))
+    .child(
+      h_flex()
+        .gap(6)
+        .items_start()
+        .child(spaceMark(t, id, space))
+        .child(div().flex_1().min_w(0).child(statusLine(view, t, pr, { scope, group, number: `${pr.repo.split("/")[1]}#${pr.number}`, priorityChip: false }))),
+    )
     .when(Boolean(progress), (el) => el.child(div().pl(19).child(progress)));
 }
 
@@ -318,7 +341,7 @@ function layerDots(view, t, group) {
     }));
 }
 
-export function stackHeader(view, t, group, { plain = true, foldable = false } = {}) {
+export function stackHeader(view, t, group, { plain = true, foldable = false, space = null } = {}) {
   const trunk = view.trunk;
   const folded = foldable && view.folded.has(stackFoldId(group));
   const top = group.members.at(-1).pr;
@@ -344,6 +367,7 @@ export function stackHeader(view, t, group, { plain = true, foldable = false } =
         .child(icon(t, folded ? "chevron-right" : "chevron-down", "dim", 11)),
     )
     .child(icon(t, "stack", "merged", 12))
+    .when(folded && Boolean(space), (el) => el.child(spaceMark(t, `prs-stack-${group.id}`, space)))
     .child(div().min_w(0).truncate().text_size(TEXT.meta).text_color(t.muted).child(`Stack of ${group.members.length} · ${top.headRef}`))
     .child(div().flex_none().text_size(TEXT.meta).text_color(queued ? t.accent : all ? tone(t, "ok") : t.dim).child(queued ? queued.state : `${ready}/${group.members.length} ready`))
     .when(folded, (el) => el.child(layerDots(view, t, group)))
@@ -358,18 +382,20 @@ export function sidebarMine(view, t) {
     const drafts = view.hiddenDrafts();
     return [view.placeholder(t, null, drafts ? `No open PRs besides ${drafts} hidden draft${drafts === 1 ? "" : "s"}.` : "No open PRs in your repos.")];
   }
-  const groups = stackGroups(prs).sort((a, b) => view.repoIndex(a.repo) - view.repoIndex(b.repo));
+  const bySpace = view.spaceByPr();
+  const groups = orderBySpace(stackGroups(prs).sort((a, b) => view.repoIndex(a.repo) - view.repoIndex(b.repo)), spaces(), bySpace);
   const rows = [];
   for (const part of splitByNeed(view, groups)) {
     const foldId = `mine:${part.id}`;
     rows.push(foldHeader(view, t, foldId, part.label, part.groups.reduce((sum, group) => sum + group.members.length, 0)));
     if (view.folded.has(foldId)) continue;
     for (const group of part.groups) {
+      const space = bySpace.get(group.id);
       if (group.members.length > 1) {
-        rows.push(stackHeader(view, t, group, { foldable: true }));
+        rows.push(stackHeader(view, t, group, { foldable: true, space }));
         if (view.folded.has(stackFoldId(group))) continue;
-        for (const member of [...group.members].reverse()) rows.push(prRow(view, t, member.pr, { depth: 1, group, quiet: isQuiet(view, part, member.pr, group) }));
-      } else rows.push(prRow(view, t, group.members[0].pr, { group, quiet: isQuiet(view, part, group.members[0].pr, group) }));
+        for (const member of [...group.members].reverse()) rows.push(prRow(view, t, member.pr, { depth: 1, group, quiet: isQuiet(view, part, member.pr, group), space }));
+      } else rows.push(prRow(view, t, group.members[0].pr, { group, quiet: isQuiet(view, part, group.members[0].pr, group), space }));
     }
   }
   return rows;

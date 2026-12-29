@@ -133,6 +133,22 @@ export const matchAgent = (pr, agents, short) => rankAgents(pr, agents, short)[0
 export const TRANSCRIPT_PATTERN = String.raw`git push( +-[-a-z=]+)* +origin +[A-Za-z0-9._/:-]+|(\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,}) +[^ \"]+ +-> +[^ \"]+|github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+|gh pr [a-z-]+ +[0-9]+|trunk merge +[0-9]+`;
 const SCAN_TAIL = 3000000;
 const SCAN_EVERY = 2 * MIN;
+const SUB_AGENTS_SCAN_MAX = 40000000;
+const SCAN_SCRIPT = `{
+  find "\${2%.jsonl}/subagents" -name '*.jsonl' -mtime -3 -exec ls -t {} + 2>/dev/null | {
+    left=$4
+    oldest_first=
+    while [ "$left" -gt 0 ] && IFS= read -r file; do
+      size=$(wc -c < "$file")
+      left=$((left - (size < $1 ? size : $1)))
+      oldest_first="$file
+$oldest_first"
+    done
+    printf %s "$oldest_first" | while IFS= read -r file; do tail -c "$1" "$file"; done
+  }
+  tail -c "$1" "$2"
+} | grep -oE "$3"`;
+const GREP_NO_MATCH = 1;
 const scans = new Map();
 
 // A Claude Code session ({ id, transcript, on }) -> { linked, events }. `io` carries Herdr's
@@ -143,8 +159,9 @@ export async function loadEvents(session, io) {
   // The scan's lines are kept, not its events: the repo they belong to can be learned later.
   let cached = scans.get(session.transcript);
   if (!cached || Date.now() - cached.at >= SCAN_EVERY) {
-    const result = await io.exec("sh", ["-c", 'tail -c "$1" "$2" | grep -oE "$3"', "sh", String(SCAN_TAIL), session.transcript, TRANSCRIPT_PATTERN], { on: session.on, timeout: 15000 }).catch(() => null);
-    cached = { at: Date.now(), lines: result?.stdout ? result.stdout.split("\n") : [] };
+    const result = await io.exec("sh", ["-c", SCAN_SCRIPT, "sh", String(SCAN_TAIL), session.transcript, TRANSCRIPT_PATTERN, String(io.subAgentsScanMax ?? SUB_AGENTS_SCAN_MAX)], { on: session.on, timeout: 15000 }).catch(() => null);
+    const scanned = result?.code === 0 || result?.code === GREP_NO_MATCH;
+    cached = { at: Date.now(), lines: scanned ? result.stdout.split("\n") : cached?.lines ?? [] };
     scans.set(session.transcript, cached);
   }
   return { linked: false, events: scanEvents(cached.lines, io.repo, cached.at) };

@@ -54,6 +54,8 @@ export function agentOnPr(pr) {
   return agents().find((agent) => names.includes(agent.tab_name)) ?? null;
 }
 
+export const spaceWithPrTab = (pr) => findTab(...prTabNames(pr))?.space ?? null;
+
 async function showNamedTab(pr) {
   const open = findTab(...prTabNames(pr));
   if (!open) return null;
@@ -111,6 +113,20 @@ export function openClaude(pr, context = {}) {
 }
 
 const hasOwnBranch = (pr) => Boolean(pr.headRef) && pr.headRef !== pr.baseRef && !DEFAULT_BRANCHES.has(pr.headRef);
+
+const BRANCH_SPACES_TTL_MS = 60000;
+const knownBranchSpaces = new Map();
+
+export function recentBranchSpaces(pr) {
+  const onBranch = spaces().filter((space) => space.branch === pr.headRef).map((space) => space.id);
+  if (!onBranch.length) return [];
+  const key = JSON.stringify([pr.repo, pr.headRef, onBranch]);
+  const known = knownBranchSpaces.get(key);
+  if (known && Date.now() - known.at < BRANCH_SPACES_TTL_MS) return known.found;
+  const found = branchSpaces(pr);
+  knownBranchSpaces.set(key, { at: Date.now(), found });
+  return found;
+}
 
 async function branchSpaces(pr) {
   if (!hasOwnBranch(pr)) return [];
