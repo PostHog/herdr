@@ -1,10 +1,12 @@
-// The icon picker for a space: its default (GitHub avatar or first letter), or one of
+// The icon and color picker for a space. Icon: its default (GitHub avatar or first letter), or one of
 // Lucide's icons, drawn on the space's color, searched by name and Lucide's tags. The
 // choice goes in the shared map "space-tree.icons" (space id -> icon name), which the space tree reads.
+// The color goes in "space.colors", which every list of spaces reads.
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { props, closeOverlay, theme, spaces, shared, setShared } from "herdr";
+import { props, closeOverlay, theme, spaces, shared, setShared, layoutOptions } from "herdr";
+import { PALETTE } from "./colors.js";
 import { FEATURED, iconPath, loadLucide } from "./lucide.js";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -54,6 +56,41 @@ export default class SpaceTreeIcon extends View {
     closeOverlay(props()?.overlay);
   }
 
+  pickColor(color, cx) {
+    const id = props()?.space;
+    if (!id) return;
+    setShared("space.colors", { ...(shared("space.colors") ?? {}), [id]: color });
+    this.input.focus();
+    cx.notify();
+  }
+
+  swatch(t, color, current) {
+    const asDots = layoutOptions().space_marks === "color";
+    const fill = color.startsWith("#") ? color : (asDots ? t[color] : MARK[color]) ?? t.accent;
+    const colors = shared("space.colors") ?? {};
+    const others = spaces().filter((s) => s.id !== props()?.space && colors[s.id] === color).map((s) => s.name);
+    return h_flex()
+      .id(`swatch-${color}`)
+      .size(TILE)
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .rounded(7)
+      .border(2)
+      .border_color(color === current ? t.accent : "#00000000")
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .when(others.length > 0, (el) => el.tooltip(`Also used by ${others.join(", ")}`))
+      .on_click((_e, cx) => this.pickColor(color, cx))
+      .child(div().size(18).rounded(6).bg(fill));
+  }
+
+  swatches(t, current) {
+    const rows = [];
+    for (let i = 0; i < PALETTE.length; i += COLUMNS) rows.push(PALETTE.slice(i, i + COLUMNS));
+    return v_flex().flex_none().gap(GAP).children(rows.map((row) => h_flex().gap(GAP).children(row.map((color) => this.swatch(t, color, current)))));
+  }
+
   move(step) {
     const n = choices(this.tags, this.query).length;
     this.at = Math.min(n - 1, Math.max(0, this.at + step));
@@ -98,7 +135,8 @@ export default class SpaceTreeIcon extends View {
         else return;
         cx.stop_propagation();
       })
-      .child(div().text_size(13).font_semibold().child(`Icon for ${space?.name ?? "this space"}`))
+      .child(div().text_size(13).font_semibold().child(`Icon and color for ${space?.name ?? "this space"}`))
+      .child(this.swatches(t, color))
       .child(Input.new(this.input).h(32).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_size(12.5).text_color(t.foreground))
       .child(list.length
         // The list reports only which row was clicked, so the column comes from where the press landed.

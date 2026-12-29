@@ -1,5 +1,5 @@
-// Herdr's space menu (from its `menu` mod) with one more item: "Change icon",
-// which opens the space tree's icon picker for the space.
+// Herdr's space menu (from its `menu` mod) with one more item: "Change icon or color",
+// which opens the space tree's picker for the space.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -20,7 +20,7 @@ async function checkout(folder, on) {
 function items(id, git) {
   return [
     ["Rename", "space.rename", { id }, "square-pen"],
-    ["Change icon", "icon", { space: id }, "layers"],
+    ["Change icon or color", "icon", { space: id }, "layers"],
     ...(git ? [["New worktree", "worktree", { space: id, action: "new" }, "git-branch"], ["Open worktree", "worktree", { space: id, action: "open" }, "git-branch"]] : []),
     ...(git === "linked" ? [["Remove worktree", "worktree", { space: id, action: "remove" }, "git-branch"]] : []),
     ["Close", "space.close", { id }, "x"],
@@ -54,7 +54,7 @@ export default class SpaceTreeMenu extends View {
     const it = items(props()?.space, this.git)[i];
     if (!it) return;
     closeOverlay(props()?.overlay);
-    if (it[1] === "icon") openOverlay({ mod: "space-tree-icon", kind: "dialog", width: 480, height: 460, props: it[2] });
+    if (it[1] === "icon") openOverlay({ mod: "space-tree-icon", kind: "dialog", width: 480, height: 540, props: it[2] });
     else if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
     else run(it[1], it[2]);
   }
