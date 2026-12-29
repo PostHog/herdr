@@ -12,7 +12,7 @@ import { loadTrunk, dequeue, resetTrunk } from "./trunk.js";
 import { fetchServices, isIncident, queueService, statusOverview } from "./status.js";
 import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, splitByNeed, spaceMark, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
 import { spaceByPr, moveToSpace, newlyFound, findSpace } from "./spaces.js";
-import { visualAsks, stackGroups, withoutDraftStacks, step, queueFor, withTrunkQueue } from "./steps.js";
+import { visualAsks, stackGroups, withoutDraftStacks, step, queueFor, withTrunkQueue, fixable } from "./steps.js";
 import { openClaude, pasteIntoClaude, spaceWithPrTab, CLAUDE_ICON } from "./claude.js";
 import { ago, button, iconButton, glyphButton, textIconButton, chip, badge, section, empty, field, menuItem, SPINNER, tone, TEXT, tint, avatar, countPill, codePill, gateStrip, titleText, readable } from "./ui.js";
 import { readiness, groupChecks, rowMatches, tallyChecks, tallyText, tallyLabel, worstBucket, mergeStateNote, changeShape, parseMarkdown } from "./sheet.js";
@@ -27,6 +27,10 @@ const STALE_AFTER_MS = 20000;
 const UNFOCUSED_SLOWDOWN = 3;
 const CLAUDE_REQUEST = "prs.claude.request";
 const CLAUDE_REQUEST_TTL_MS = 15000;
+const ACTION_REQUEST = "prs.action.request";
+const ACTION_REQUEST_TTL_MS = 15000;
+const ACTION_REQUEST_EVERY_MS = 200;
+const RUNS_IN_A_CLOSING_MENU = new Set(["details", "open", "space"]);
 const CHECK_SHOWN_MS = 1000;
 const CHECKED_ACTIONS = new Set(["copyLink", "open"]);
 const VIEW_STACK = "pr-center";
@@ -192,7 +196,6 @@ export const NAMED = {
   openUrl: (pr, event) => openUrl(pr.url, event),
   markReady: (pr) => act(pr, "ready", `Mark #${pr.number} ready for review`, () => markReady(pr)),
   updateBranch: (pr) => act(pr, "update", `Update #${pr.number}`, () => updateBranch(pr)),
-  rerunFailed: (pr) => act(pr, "rerun", `Rerun failed checks on #${pr.number}`, () => rerunFailed(pr)),
   fix: (pr) => act(pr, "fix", `Fix #${pr.number}`, async () => {
     const prompt = fixPrompt(pr);
     const started = await startFixSession(pr, prompt);
@@ -235,6 +238,13 @@ function choose(name, pr, event) {
   return NAMED[name](pr, event);
 }
 
+const runInPanel = (name, pr) => setShared(ACTION_REQUEST, { name, pr, at: Date.now() });
+
+function chooseFromMenu(name, pr, event) {
+  if (CONFIRM[name] || RUNS_IN_A_CLOSING_MENU.has(name)) return choose(name, pr, event);
+  runInPanel(name, pr);
+}
+
 function menuEntries(pr, scope) {
   if (scope === "reviews") {
     return [
@@ -249,18 +259,12 @@ function menuEntries(pr, scope) {
     ];
   }
   return [
-    ["details", "Details"],
-    ["open", "Open on GitHub"],
-    ["copyLink", "Copy as Markdown link"],
-    ["claude", "Claude Code on this PR"],
-    ["fix", "Fix with Claude"],
+    fixable(pr) ? ["fix", "Fix with Claude"] : ["claude", "Claude Code on this PR"],
     ["agentReview", "Background review"],
     ...(pr.mine && pr.isDraft ? [["markReady", "Mark ready for review"]] : []),
     ...(pr.mine ? [["merge", isTrunkPr(pr) || usesTrunk(pr) ? "Send to merge queue…" : "Merge…"]] : []),
     ...(pr.mine && isTrunkPr(pr) ? [["dequeue", "Remove from merge queue…"]] : []),
     ["updateBranch", "Update branch"],
-    ["rerunFailed", "Rerun failed checks"],
-    ["watch", pr.watching ? "Stop watching" : "Watch"],
     ["space", "Move to space…"],
   ];
 }
@@ -388,6 +392,8 @@ export default class Prs extends View {
     this.wasOnPage = pageShown();
     this.seenOpenRequest = requested?.at ?? null;
     this.seenClaudeRequest = shared(CLAUDE_REQUEST)?.at ?? null;
+    this.seenActionRequest = shared(ACTION_REQUEST)?.at ?? null;
+    if (this.leader) cx.timer.every(ACTION_REQUEST_EVERY_MS, () => this.answerActionRequest());
     cx.timer.every(1500, (cx) => {
       if (this.leader) this.publishStatus();
       if (this.leader) this.answerClaudeRequest();
@@ -435,6 +441,14 @@ export default class Prs extends View {
     this.seenClaudeRequest = request.at;
     if (Date.now() - request.at > CLAUDE_REQUEST_TTL_MS) return;
     claudeOn(request.pr);
+  }
+
+  answerActionRequest() {
+    const request = shared(ACTION_REQUEST);
+    if (!request?.pr || request.at === this.seenActionRequest) return;
+    this.seenActionRequest = request.at;
+    if (Date.now() - request.at > ACTION_REQUEST_TTL_MS) return;
+    NAMED[request.name]?.(request.pr);
   }
 
   refreshOnReturn(cx) {
@@ -789,8 +803,8 @@ export default class Prs extends View {
       .text_size(12.5)
       .child(div().px(8).pt(3).pb(5).text_size(11).text_color(t.dim).truncate().child(`#${p.pr.number} ${p.pr.title}`))
       .children(menuEntries(p.pr, p.scope).map(([name, label]) => menuItem(t, `prs-menu-${name}`, label, (event) => {
+        chooseFromMenu(name, p.pr, event);
         closeOverlay(p.overlay);
-        choose(name, p.pr, event);
       })));
   }
 
@@ -849,8 +863,8 @@ export default class Prs extends View {
     const p = props();
     const copy = CONFIRM[p.name](p.pr);
     const yes = () => {
+      runInPanel(p.name, p.pr);
       closeOverlay(p.overlay);
-      NAMED[p.name](p.pr);
     };
     return v_flex()
       .id("prs-confirm")
