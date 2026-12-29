@@ -10,7 +10,7 @@ import { props, spaces, panes, terminals, machines, focused, run, openOverlay, e
 // Herdr releases before layout options lack this export, and a missing named import fails the whole module.
 import * as herdr from "herdr";
 import { loadEvents, workOf, prsByAgent } from "./agent-links.js";
-import { PALETTE_NAME, leastUsed, toPalette, inkOn } from "./colors.js";
+import { PALETTE_NAME, randomColor, toPalette, inkOn } from "./colors.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -277,7 +277,7 @@ export default class SpaceTree extends View {
     let changed = Object.keys(kept).length !== Object.keys(stored).length;
     for (const s of sp) {
       if (kept[s.id] || s.name === "~") continue;
-      kept[s.id] = leastUsed(kept);
+      kept[s.id] = randomColor(kept);
       changed = true;
     }
     if (sp.length && localStorage.getItem("palette") !== PALETTE_NAME) {

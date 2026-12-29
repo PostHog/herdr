@@ -1,13 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PALETTE, MOST_DISTINCT_FIRST, leastUsed, toPalette, inkOn } from "../mods/space-tree/colors.js";
+import { PALETTE, MOST_DISTINCT_FIRST, randomColor, toPalette, inkOn } from "../mods/space-tree/colors.js";
 
-test("every space gets its own color until the palette runs out", () => {
+test("a new space gets any color no space uses", () => {
+  const colors = { a: PALETTE[0], b: PALETTE[2] };
+  assert.equal(randomColor(colors, () => 0), PALETTE[1]);
+  assert.equal(randomColor(colors, () => 0.999), PALETTE.at(-1));
+});
+
+test("colors repeat only once every one is used", () => {
   const colors = {};
-  for (let id = 0; id < PALETTE.length; id++) colors[id] = leastUsed(colors);
+  for (let id = 0; id < PALETTE.length; id++) colors[id] = randomColor(colors);
   assert.equal(new Set(Object.values(colors)).size, PALETTE.length);
-  assert.equal(leastUsed(colors), MOST_DISTINCT_FIRST[0]);
+  assert.ok(PALETTE.includes(randomColor(colors)));
 });
 
 test("spaces move to the closest of the most distinct colors, one each", () => {

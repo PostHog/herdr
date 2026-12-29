@@ -27,9 +27,11 @@ export function inkOn(fill) {
   return 0.299 * red + 0.587 * green + 0.114 * blue > 150 ? DARK_INK : LIGHT_INK;
 }
 
-export function leastUsed(colors) {
+export function randomColor(colors, random = Math.random) {
   const uses = (color) => Object.values(colors).filter((used) => used === color).length;
-  return MOST_DISTINCT_FIRST.reduce((best, color) => (uses(color) < uses(best) ? color : best));
+  const fewest = Math.min(...PALETTE.map(uses));
+  const open = PALETTE.filter((color) => uses(color) === fewest);
+  return open[Math.floor(random() * open.length)];
 }
 
 export function toPalette(colors, order, hexOf) {
