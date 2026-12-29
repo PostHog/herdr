@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spaceByPr, splitBySpace, moveToSpace, newlyFound, findSpace } from "../mods/prs/spaces.js";
+import { spaceByPr, orderBySpace, moveToSpace, newlyFound, findSpace } from "../mods/prs/spaces.js";
 
 const pr = (number, headRef = `branch-${number}`) => ({ repo: "PostHog/posthog", number, headRef, baseRef: "master" });
 const key = (number) => `PostHog/posthog#${number}`;
@@ -16,9 +16,9 @@ test("a stack belongs to the space any of its layers was found in", () => {
 });
 
 test("filtering out a layer keeps the rest of the stack in its space", () => {
-  const by = spaceByPr([stack(pr(1), pr(2))], state({ [key(2)]: "security" }), spaces);
-  const visible = stack(pr(1));
-  assert.deepEqual(splitBySpace([visible], spaces, by), { spaces: [{ space: security, groups: [visible] }], loose: [] });
+  const by = spaceByPr([stack(pr(1), pr(2)), stack(pr(3))], state({ [key(2)]: "security" }), spaces);
+  const [loose, visible] = [stack(pr(3)), stack(pr(1))];
+  assert.deepEqual(orderBySpace([loose, visible], spaces, by), [visible, loose]);
 });
 
 test("moving a PR wins over where it was found, also to no space", () => {
@@ -34,11 +34,10 @@ test("a closed space no longer holds its PRs", () => {
   assert.equal(spaceByPr([stack(pr(1))], state({ [key(1)]: "charts" }, { [key(1)]: "gone" }), spaces).get(key(1)), "charts");
 });
 
-test("sections follow the order of the spaces, and empty ones are left out", () => {
-  const [a, b, c] = [stack(pr(1)), stack(pr(2)), stack(pr(3))];
-  const by = spaceByPr([a, b, c], state({ [key(1)]: "charts", [key(3)]: "security" }), spaces);
-  assert.deepEqual(splitBySpace([a, b, c], spaces, by), { spaces: [{ space: security, groups: [c] }, { space: charts, groups: [a] }], loose: [b] });
-  assert.deepEqual(splitBySpace([b], spaces, by).spaces, []);
+test("PRs follow the order of the spaces, keep their own order inside one, and come last without one", () => {
+  const [a, b, c, d] = [stack(pr(1)), stack(pr(2)), stack(pr(3)), stack(pr(4))];
+  const by = spaceByPr([a, b, c, d], state({ [key(1)]: "charts", [key(3)]: "security", [key(4)]: "charts" }), spaces);
+  assert.deepEqual(orderBySpace([b, a, d, c], spaces, by), [c, a, d, b]);
 });
 
 test("the first open space a PR is found in sticks", () => {

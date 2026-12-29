@@ -18,12 +18,10 @@ export function spaceByPr(stacks, state, spaces) {
   return out;
 }
 
-export function splitBySpace(groups, spaces, bySpace) {
-  const spaceOf = (group) => bySpace.get(keyOf(group.members[0].pr)) ?? null;
-  return {
-    spaces: spaces.map((space) => ({ space, groups: groups.filter((group) => spaceOf(group) === space.id) })).filter((item) => item.groups.length),
-    loose: groups.filter((group) => !spaceOf(group)),
-  };
+export function orderBySpace(groups, spaces, bySpace) {
+  const place = new Map(spaces.map((space, index) => [space.id, index]));
+  const placeOf = (group) => place.get(bySpace.get(keyOf(group.members[0].pr))) ?? spaces.length;
+  return [...groups].sort((a, b) => placeOf(a) - placeOf(b));
 }
 
 export function moveToSpace(state, prs, spaceId) {

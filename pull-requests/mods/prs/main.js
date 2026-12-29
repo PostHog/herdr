@@ -10,7 +10,7 @@ import { loadConfig, config, updateConfig, configPath, machineLabel } from "./co
 import { forgetCheckouts, checkoutFor } from "./runner.js";
 import { loadTrunk, dequeue, resetTrunk } from "./trunk.js";
 import { fetchServices, isIncident, queueService, statusOverview } from "./status.js";
-import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, mineSections, spaceHeader, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
+import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, splitByNeed, spaceMark, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
 import { spaceByPr, moveToSpace, newlyFound, findSpace } from "./spaces.js";
 import { visualAsks, stackGroups, withoutDraftStacks, step, queueFor, withTrunkQueue } from "./steps.js";
 import { openClaude, pasteIntoClaude, spaceWithPrTab, CLAUDE_ICON } from "./claude.js";
@@ -810,12 +810,6 @@ export default class Prs extends View {
       .finally(() => (this.savingSpaces = false));
   }
 
-  goToSpace(id) {
-    if (props()?.overlay) closeOverlay(props().overlay);
-    else showView(WORK_NODE);
-    run("space.select", { id });
-  }
-
   async moveTo(spaceId) {
     const { pr, overlay } = props();
     await moveStack(pr, spaceId);
@@ -1093,10 +1087,10 @@ export default class Prs extends View {
     if (!prs.length) return [empty(t, "No PRs match.")];
     const rows = [];
     const columnsFit = this.wideLayout();
-    for (const item of mineSections(this, this.mineGroups(prs))) {
-      rows.push(div().px(2).child(item.space ? spaceHeader(this, t, item, { size: 13 }) : section(t, `${item.label} · ${item.count}`)));
-      if (item.space && this.isFolded(item.id)) continue;
-      for (const { part, group } of item.parts.flatMap((part) => part.groups.map((group) => ({ part, group })))) {
+    const bySpace = this.spaceByPr();
+    for (const part of splitByNeed(this, this.mineGroups(prs))) {
+      rows.push(div().px(2).child(section(t, `${part.label} · ${part.groups.reduce((sum, group) => sum + group.members.length, 0)}`)));
+      for (const group of part.groups) {
         const members = group.members.length > 1 ? [...group.members].reverse() : group.members;
         if (group.members.length > 1) rows.push(div().pt(6).child(stackHeader(this, t, group, { plain: false })));
         for (const member of members) {
@@ -1108,7 +1102,7 @@ export default class Prs extends View {
           rows.push(this.wideRow(t, id, pr, "mine", group.members.length > 1 ? 1 : 0,
             [
               h_flex().gap(6).items_center().child(prIcon(this, t, pr, { group })).child(div().flex_1().min_w(0).child(this.titleLine(t, pr, isQuiet(this, part, pr, group)))),
-              div().pl(19).min_w(0).truncate().text_size(TEXT.meta).text_color(t.dim).child(meta),
+              h_flex().gap(6).items_center().child(spaceMark(t, id, bySpace.get(group.id))).child(div().flex_1().min_w(0).truncate().text_size(TEXT.meta).text_color(t.dim).child(meta)),
             ],
             v_flex().w(statusWidth(columnsFit.gate)).flex_none().gap(5).child(statusLine(this, t, pr, { group, buttons: false })).child(gateStrip(t, id, gatesFor(this, pr, group), { segment: columnsFit.gate, height: 4 })).when(Boolean(progress), (el) => el.child(progress)),
             rowButtons(this, t, pr, { scope: "mine", next, entry, group }),

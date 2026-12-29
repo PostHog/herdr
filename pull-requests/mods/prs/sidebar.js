@@ -1,12 +1,12 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, shared, spaces } from "herdr";
+import { run, shared, spaces, layoutOptions } from "herdr";
 import { comparePriority } from "./github.js";
 import { step, queueFor, stackGroups, layerWaitingOn, visualAsks, fixable } from "./steps.js";
 import { CLAUDE_ICON, agentOnPr, showTab } from "./claude.js";
 import { store } from "./store.js";
-import { splitBySpace } from "./spaces.js";
-import { ago, tone, actionButton, badge, countPill, gateStrip, titleText, TEXT } from "./ui.js";
+import { orderBySpace } from "./spaces.js";
+import { ago, tone, actionButton, badge, gateStrip, titleText, TEXT } from "./ui.js";
 import { readiness } from "./sheet.js";
 import { mergesThroughQueue } from "./actions.js";
 
@@ -131,37 +131,19 @@ export function splitByNeed(view, groups) {
   ].filter((part) => part.groups.length);
 }
 
-const partSize = (part) => part.groups.reduce((sum, group) => sum + group.members.length, 0);
+const SPACE_ICONS = "data/space-tree-icon/lucide-0.460.0/icons";
 
-export function mineSections(view, groups) {
-  const { spaces: own, loose } = splitBySpace(groups, spaces(), view.spaceByPr());
-  return [
-    ...own.map(({ space, groups: inSpace }) => ({ id: `space:${space.id}`, label: space.name, space, parts: splitByNeed(view, inSpace) })),
-    ...splitByNeed(view, loose).map((part) => ({ id: `mine:${part.id}`, label: part.label, parts: [part] })),
-  ].map((section) => ({ ...section, count: section.parts.reduce((sum, part) => sum + partSize(part), 0) }));
-}
-
-export function spaceHeader(view, t, section, { size = 12 } = {}) {
-  const folded = view.isFolded(section.id);
-  const needs = section.parts.flatMap((part) => part.groups.flatMap((group) => group.members.filter((member) => needsYou(view, member.pr, group)))).length;
-  const picked = shared("space.colors")?.[section.space.id];
-  const color = picked?.startsWith("#") ? picked : t[picked];
-  return h_flex()
-    .id(`prs-${section.id}`)
-    .px(6)
-    .pt(9)
-    .pb(3)
-    .gap(5)
-    .items_center()
-    .cursor_pointer()
-    .on_click((_e, cx) => view.toggleFold(section.id, cx))
-    .child(icon(t, folded ? "chevron-right" : "chevron-down", "dim", 11))
-    .when(Boolean(color), (el) => el.child(div().size(7).flex_none().rounded(4).bg(color)))
-    .child(div().min_w(0).truncate().text_size(size).font_semibold().text_color(t.foreground).child(section.label))
-    .child(div().flex_none().text_size(10.5).text_color(t.dim).child(String(section.count)))
-    .when(needs > 0, (el) => el.child(countPill(t, `${needs} need${needs === 1 ? "s" : ""} you`, tone(t, "warn"))))
-    .child(div().flex_1())
-    .child(actionButton(t, `prs-go-${section.id}`, "terminal", "Go to this space", () => view.goToSpace(section.space.id), "muted", { plain: true }));
+export function spaceMark(t, id, spaceId) {
+  const box = h_flex().w(13).h(18).flex_none().items_center().justify_center();
+  const space = spaces().find((candidate) => candidate.id === spaceId);
+  if (!space) return box;
+  const picked = shared("space.colors")?.[space.id];
+  const color = (picked?.startsWith("#") ? picked : t[picked]) ?? t.accent;
+  const glyph = layoutOptions().space_marks === "color" ? null : shared("space-tree.icons")?.[space.id];
+  return box
+    .id(`${id}-space`)
+    .tooltip(space.name)
+    .child(glyph ? svg(`${SPACE_ICONS}/${glyph}.svg`).size(12).text_color(color) : div().size(8).rounded(3).bg(color));
 }
 
 export const isQuiet = (view, part, pr, group) => part.id === "waiting" || (part.id === "needs" && !needsYou(view, pr, group));
@@ -292,7 +274,7 @@ function linkIcons(view, t, id, pr) {
     .child(hoverIcon(t, `${id}-open`, glyph("open", "external"), "Open on GitHub", (event, cx) => view.actWithCheck("open", pr, event, cx)));
 }
 
-function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = false } = {}) {
+function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = false, space = null } = {}) {
   const progress = scope === "mine" ? progressLine(view, t, pr, group) : null;
   const id = `prs-sb-${scope}-${pr.repo}-${pr.number}`;
   return v_flex()
@@ -320,7 +302,13 @@ function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = f
         .when(view.hovered === id, (el) => el.child(linkIcons(view, t, id, pr))),
     )
     .when(scope === "mine", (el) => el.child(div().pl(19).child(gateStrip(t, id, gatesFor(view, pr, group, scope)))))
-    .child(div().pl(19).child(statusLine(view, t, pr, { scope, group, number: `${pr.repo.split("/")[1]}#${pr.number}`, priorityChip: false })))
+    .child(
+      h_flex()
+        .gap(6)
+        .items_start()
+        .child(spaceMark(t, id, space))
+        .child(div().flex_1().min_w(0).child(statusLine(view, t, pr, { scope, group, number: `${pr.repo.split("/")[1]}#${pr.number}`, priorityChip: false }))),
+    )
     .when(Boolean(progress), (el) => el.child(div().pl(19).child(progress)));
 }
 
@@ -352,7 +340,7 @@ function layerDots(view, t, group) {
     }));
 }
 
-export function stackHeader(view, t, group, { plain = true, foldable = false } = {}) {
+export function stackHeader(view, t, group, { plain = true, foldable = false, space = null } = {}) {
   const trunk = view.trunk;
   const folded = foldable && view.folded.has(stackFoldId(group));
   const top = group.members.at(-1).pr;
@@ -378,6 +366,7 @@ export function stackHeader(view, t, group, { plain = true, foldable = false } =
         .child(icon(t, folded ? "chevron-right" : "chevron-down", "dim", 11)),
     )
     .child(icon(t, "stack", "merged", 12))
+    .when(folded && Boolean(space), (el) => el.child(spaceMark(t, `prs-stack-${group.id}`, space)))
     .child(div().min_w(0).truncate().text_size(TEXT.meta).text_color(t.muted).child(`Stack of ${group.members.length} · ${top.headRef}`))
     .child(div().flex_none().text_size(TEXT.meta).text_color(queued ? t.accent : all ? tone(t, "ok") : t.dim).child(queued ? queued.state : `${ready}/${group.members.length} ready`))
     .when(folded, (el) => el.child(layerDots(view, t, group)))
@@ -392,17 +381,20 @@ export function sidebarMine(view, t) {
     const drafts = view.hiddenDrafts();
     return [view.placeholder(t, null, drafts ? `No open PRs besides ${drafts} hidden draft${drafts === 1 ? "" : "s"}.` : "No open PRs in your repos.")];
   }
-  const groups = stackGroups(prs).sort((a, b) => view.repoIndex(a.repo) - view.repoIndex(b.repo));
+  const bySpace = view.spaceByPr();
+  const groups = orderBySpace(stackGroups(prs).sort((a, b) => view.repoIndex(a.repo) - view.repoIndex(b.repo)), spaces(), bySpace);
   const rows = [];
-  for (const section of mineSections(view, groups)) {
-    rows.push(section.space ? spaceHeader(view, t, section) : foldHeader(view, t, section.id, section.label, section.count));
-    if (view.isFolded(section.id)) continue;
-    for (const { part, group } of section.parts.flatMap((part) => part.groups.map((group) => ({ part, group })))) {
+  for (const part of splitByNeed(view, groups)) {
+    const foldId = `mine:${part.id}`;
+    rows.push(foldHeader(view, t, foldId, part.label, part.groups.reduce((sum, group) => sum + group.members.length, 0)));
+    if (view.folded.has(foldId)) continue;
+    for (const group of part.groups) {
+      const space = bySpace.get(group.id);
       if (group.members.length > 1) {
-        rows.push(stackHeader(view, t, group, { foldable: true }));
+        rows.push(stackHeader(view, t, group, { foldable: true, space }));
         if (view.folded.has(stackFoldId(group))) continue;
-        for (const member of [...group.members].reverse()) rows.push(prRow(view, t, member.pr, { depth: 1, group, quiet: isQuiet(view, part, member.pr, group) }));
-      } else rows.push(prRow(view, t, group.members[0].pr, { group, quiet: isQuiet(view, part, group.members[0].pr, group) }));
+        for (const member of [...group.members].reverse()) rows.push(prRow(view, t, member.pr, { depth: 1, group, quiet: isQuiet(view, part, member.pr, group), space }));
+      } else rows.push(prRow(view, t, group.members[0].pr, { group, quiet: isQuiet(view, part, group.members[0].pr, group), space }));
     }
   }
   return rows;
