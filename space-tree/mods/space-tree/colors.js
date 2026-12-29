@@ -1,8 +1,10 @@
-const ORANGE = "#f2813a";
-const PINK = "#ee6fc0";
-const LIME = "#a3cf2e";
-const BROWN = "#a0714f";
-export const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1", ORANGE, PINK, LIME, BROWN];
+const THEME_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
+const FIXED_COLORS = [
+  "#f2813a", "#ee6fc0", "#a3cf2e", "#a0714f", "#124efb", "#9e16bf",
+  "#269d30", "#067396", "#cf025e", "#717df7", "#855489", "#e11cda",
+  "#a79701", "#fd2e1c", "#617209", "#659889", "#00daa7", "#b23b19",
+];
+export const PALETTE = [...THEME_COLORS, ...FIXED_COLORS];
 
 export function leastUsed(colors) {
   const uses = (color) => Object.values(colors).filter((used) => used === color).length;
