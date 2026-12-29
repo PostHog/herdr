@@ -1,9 +1,9 @@
-export const PALETTE_NAME = "ex-24";
+export const PALETTE_NAME = "perils-n-dragons-bright";
 export const PALETTE = [
-  "#0e634b", "#24983c", "#77ae2a", "#a1db5f", "#edf8f0", "#f5f8ad",
-  "#ffe47c", "#e2a65e", "#c78043", "#b65d24", "#9e200b", "#44103f",
-  "#6f207e", "#8a5fc8", "#9aa6ff", "#c7faff", "#93edf6", "#69bfd8",
-  "#287f9d", "#1a4c69", "#012b34", "#747575", "#adaeae", "#c6d8d6",
+  "#f47c6c", "#b41c39", "#943820", "#c56129", "#ffbe98", "#dea541",
+  "#e6e69c", "#8f8420", "#a9d140", "#7bba73", "#35921f", "#39996a",
+  "#29655a", "#2fd3c2", "#6ab2c5", "#a8d8fc", "#316d94", "#4181c5",
+  "#3d60e2", "#8b97f4", "#7b34bd", "#bd59de", "#e69de6", "#de599c",
 ];
 
 const DARK_INK = "#1b1b1f";
