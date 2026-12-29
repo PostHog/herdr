@@ -222,7 +222,7 @@ export function statusLine(view, t, pr, { scope = "mine", group = null, buttons 
     .gap(7)
     .items_center()
     .when(scope === "mine", (el) => el.flex_wrap())
-    .when(Boolean(number), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(number)))
+    .when(Boolean(number), (el) => el.child(h_flex().h(18).flex_none().items_center().text_size(TEXT.meta).text_color(t.dim).child(number)))
     .when(Boolean(next), (el) => el.child(div().flex_none().text_size(TEXT.chip).text_color(tone(t, next.tone)).child(next.label)))
     .when(Boolean(priority), (el) => el.child(priority))
     .when(scope !== "mine", (el) => el.child(div().min_w(0).flex_shrink_1().truncate().text_size(TEXT.meta).text_color(t.dim).child(`@${pr.author} · ${ago(pr.createdAt)}`)))

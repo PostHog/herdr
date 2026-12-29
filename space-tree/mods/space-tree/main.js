@@ -10,6 +10,7 @@ import { props, spaces, panes, terminals, machines, focused, run, openOverlay, e
 // Herdr releases before layout options lack this export, and a missing named import fails the whole module.
 import * as herdr from "herdr";
 import { loadEvents, workOf, prsByAgent } from "./agent-links.js";
+import { leastUsed, withoutRepeats } from "./colors.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -26,7 +27,6 @@ const RAIL_CELL = 32;
 
 // The same avatar colors as Herdr's spaces list, from the same shared map.
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
-const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 
 // Coder's default ssh hosts end in .coder; `hogli devbox:setup` writes coder.<workspace> instead.
 const isDevbox = (machine) => /\.coder$|^coder\.[^.]/.test(machine?.target ?? "");
@@ -277,8 +277,12 @@ export default class SpaceTree extends View {
     let changed = Object.keys(kept).length !== Object.keys(stored).length;
     for (const s of sp) {
       if (kept[s.id] || s.name === "~") continue;
-      const uses = (c) => Object.values(kept).filter((v) => v === c).length;
-      kept[s.id] = PALETTE.reduce((best, c) => (uses(c) < uses(best) ? c : best));
+      kept[s.id] = leastUsed(kept);
+      changed = true;
+    }
+    if (sp.length && !localStorage.getItem("repeatsRecolored")) {
+      localStorage.setItem("repeatsRecolored", "true");
+      Object.assign(kept, withoutRepeats(kept, sp.map((s) => s.id)));
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
