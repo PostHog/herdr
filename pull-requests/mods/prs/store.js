@@ -5,6 +5,8 @@ const EMPTY = {
   watched: [],
   hiddenReviews: [],
   filters: [],
+  projects: [],
+  projectByPr: {},
   workflows: [],
   loops: [],
   runs: {},

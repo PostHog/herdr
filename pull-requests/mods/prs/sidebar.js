@@ -5,7 +5,8 @@ import { comparePriority } from "./github.js";
 import { step, queueFor, stackGroups, layerWaitingOn, visualAsks, fixable } from "./steps.js";
 import { CLAUDE_ICON, agentOnPr, showTab } from "./claude.js";
 import { store } from "./store.js";
-import { ago, tone, actionButton, badge, gateStrip, titleText, TEXT } from "./ui.js";
+import { splitByProject } from "./projects.js";
+import { ago, tone, actionButton, badge, countPill, gateStrip, titleText, TEXT } from "./ui.js";
 import { readiness } from "./sheet.js";
 import { mergesThroughQueue } from "./actions.js";
 
@@ -128,6 +129,39 @@ export function splitByNeed(view, groups) {
     { id: "queue", label: "Enqueued", groups: queued },
     { id: "waiting", label: "Waiting on others", groups: groups.filter((group) => !needs.includes(group) && !queued.includes(group)) },
   ].filter((part) => part.groups.length);
+}
+
+const partSize = (part) => part.groups.reduce((sum, group) => sum + group.members.length, 0);
+
+export function mineSections(view, groups) {
+  const { projects, loose } = splitByProject(groups, store());
+  return [
+    ...projects.map(({ project, groups: own }) => ({ id: `project:${project.id}`, label: project.name, project, parts: splitByNeed(view, own) })),
+    ...splitByNeed(view, loose).map((part) => ({ id: `mine:${part.id}`, label: part.label, parts: [part] })),
+  ].map((section) => ({ ...section, count: section.parts.reduce((sum, part) => sum + partSize(part), 0) }));
+}
+
+export function projectHeader(view, t, section, { size = 12 } = {}) {
+  const folded = view.isFolded(section.id);
+  const needs = section.parts.flatMap((part) => part.groups.flatMap((group) => group.members.filter((member) => needsYou(view, member.pr, group)))).length;
+  return h_flex()
+    .id(`prs-${section.id}`)
+    .px(6)
+    .pt(9)
+    .pb(3)
+    .gap(5)
+    .items_center()
+    .cursor_pointer()
+    .on_click((_e, cx) => view.toggleFold(section.id, cx))
+    .on_mouse_down("right", (_e, cx) => {
+      cx.stop_propagation();
+      view.editProject(section.project);
+    })
+    .tooltip("Right-click to edit the project")
+    .child(icon(t, folded ? "chevron-right" : "chevron-down", "dim", 11))
+    .child(div().min_w(0).truncate().text_size(size).font_semibold().text_color(t.foreground).child(section.label))
+    .child(div().flex_none().text_size(10.5).text_color(t.dim).child(String(section.count)))
+    .when(needs > 0, (el) => el.child(countPill(t, `${needs} need${needs === 1 ? "s" : ""} you`, tone(t, "warn"))));
 }
 
 export const isQuiet = (view, part, pr, group) => part.id === "waiting" || (part.id === "needs" && !needsYou(view, pr, group));
@@ -360,11 +394,11 @@ export function sidebarMine(view, t) {
   }
   const groups = stackGroups(prs).sort((a, b) => view.repoIndex(a.repo) - view.repoIndex(b.repo));
   const rows = [];
-  for (const part of splitByNeed(view, groups)) {
-    const foldId = `mine:${part.id}`;
-    rows.push(foldHeader(view, t, foldId, part.label, part.groups.reduce((sum, group) => sum + group.members.length, 0)));
-    if (view.folded.has(foldId)) continue;
-    for (const group of part.groups) {
+  for (const section of mineSections(view, groups)) {
+    if (!section.count) continue;
+    rows.push(section.project ? projectHeader(view, t, section) : foldHeader(view, t, section.id, section.label, section.count));
+    if (view.isFolded(section.id)) continue;
+    for (const { part, group } of section.parts.flatMap((part) => part.groups.map((group) => ({ part, group })))) {
       if (group.members.length > 1) {
         rows.push(stackHeader(view, t, group, { foldable: true }));
         if (view.folded.has(stackFoldId(group))) continue;
