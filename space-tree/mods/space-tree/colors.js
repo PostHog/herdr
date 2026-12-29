@@ -1,5 +1,11 @@
 export const PALETTE_NAME = "ex-24";
 export const PALETTE = [
+  "#0e634b", "#24983c", "#77ae2a", "#a1db5f", "#edf8f0", "#f5f8ad",
+  "#ffe47c", "#e2a65e", "#c78043", "#b65d24", "#9e200b", "#44103f",
+  "#6f207e", "#8a5fc8", "#9aa6ff", "#c7faff", "#93edf6", "#69bfd8",
+  "#287f9d", "#1a4c69", "#012b34", "#747575", "#adaeae", "#c6d8d6",
+];
+export const MOST_DISTINCT_FIRST = [
   "#77ae2a", "#8a5fc8", "#f5f8ad", "#9e200b", "#0e634b", "#69bfd8",
   "#c78043", "#287f9d", "#a1db5f", "#93edf6", "#9aa6ff", "#e2a65e",
   "#24983c", "#b65d24", "#ffe47c", "#6f207e", "#1a4c69", "#747575",
@@ -23,12 +29,12 @@ export function inkOn(fill) {
 
 export function leastUsed(colors) {
   const uses = (color) => Object.values(colors).filter((used) => used === color).length;
-  return PALETTE.reduce((best, color) => (uses(color) < uses(best) ? color : best));
+  return MOST_DISTINCT_FIRST.reduce((best, color) => (uses(color) < uses(best) ? color : best));
 }
 
 export function toPalette(colors, order, hexOf) {
   const out = { ...colors };
-  const mostDistinct = PALETTE.slice(0, order.length);
+  const mostDistinct = MOST_DISTINCT_FIRST.slice(0, order.length);
   const taken = new Set();
   for (const id of order) {
     const hex = out[id] && hexOf(out[id]);
