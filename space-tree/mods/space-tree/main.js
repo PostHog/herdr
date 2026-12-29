@@ -282,9 +282,7 @@ export default class SpaceTree extends View {
     }
     if (sp.length && localStorage.getItem("palette") !== PALETTE_NAME) {
       localStorage.setItem("palette", PALETTE_NAME);
-      const t = theme();
-      const hexOf = (color) => [color, t[color], MARK[color]].find((value) => /^#[0-9a-f]{6}$/i.test(value ?? ""));
-      Object.assign(kept, toPalette(kept, sp.map((s) => s.id), hexOf));
+      Object.assign(kept, toPalette(kept));
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
