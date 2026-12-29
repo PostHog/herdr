@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popover } from "gpui-base";
-import { theme, props, openOverlay, closeOverlay, shared, setShared, run, machines, notify, layout, nextCommand, focused, window } from "herdr";
+import { theme, props, openOverlay, closeOverlay, shared, setShared, run, machines, notify, layout, nextCommand, focused, window, spaces } from "herdr";
 import { loadStore, store, updateStore, prKey, newId } from "./store.js";
 import { fetchMyPrs, fetchReviews, fetchDetail, statusPill, needsReview, readyToMerge, comparePriority, isOrgWide, ownerOf, applyTrunk, rateLimitPause, RateLimited } from "./github.js";
 import { mergePr, markReady, updateBranch, rerunFailed, approvePr, postFindingsReview, resolveThread, openUrl, copyText, markdownLink, toggleWatch, toggleHidden, report, usesTrunk, isTrunkPr, mergesThroughQueue } from "./actions.js";
@@ -10,10 +10,10 @@ import { loadConfig, config, updateConfig, configPath, machineLabel } from "./co
 import { forgetCheckouts, checkoutFor } from "./runner.js";
 import { loadTrunk, dequeue, resetTrunk } from "./trunk.js";
 import { fetchServices, isIncident, queueService, statusOverview } from "./status.js";
-import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, mineSections, projectHeader, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
-import { projectOf, moveToProject, saveProject, removeProject } from "./projects.js";
+import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, mineSections, spaceHeader, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
+import { spaceByPr, moveToSpace, newlyFound, findSpace } from "./spaces.js";
 import { visualAsks, stackGroups, withoutDraftStacks, step, queueFor, withTrunkQueue } from "./steps.js";
-import { openClaude, pasteIntoClaude, CLAUDE_ICON } from "./claude.js";
+import { openClaude, pasteIntoClaude, spaceWithPrTab, CLAUDE_ICON } from "./claude.js";
 import { ago, button, iconButton, glyphButton, textIconButton, chip, badge, section, empty, field, menuItem, SPINNER, tone, TEXT, tint, avatar, countPill, codePill, gateStrip, titleText, readable } from "./ui.js";
 import { readiness, groupChecks, rowMatches, tallyChecks, tallyText, tallyLabel, worstBucket, mergeStateNote, changeShape, parseMarkdown } from "./sheet.js";
 
@@ -214,7 +214,7 @@ export const NAMED = {
     await toggleWatch(pr);
     return { ok: true, quiet: true };
   }),
-  project: (pr) => openProjectMenu(pr),
+  space: (pr) => openSpaceMenu(pr),
   hide: (pr) => act(pr, "hide", "Hide", async () => {
     await toggleHidden(pr);
     return { ok: true, quiet: true };
@@ -261,7 +261,7 @@ function menuEntries(pr, scope) {
     ["updateBranch", "Update branch"],
     ["rerunFailed", "Rerun failed checks"],
     ["watch", pr.watching ? "Stop watching" : "Watch"],
-    ["project", "Move to project…"],
+    ["space", "Move to space…"],
   ];
 }
 
@@ -270,21 +270,16 @@ function openMenu(pr, scope) {
   openOverlay({ mod: "prs", kind: "popup", width: 250, height: 40 + count * 28, props: { mode: "menu", pr, scope } });
 }
 
-const groupOf = (pr) =>
-  stackGroups(shared("prs.cache.mine")?.prs ?? []).find((group) => group.members.some((member) => samePr(member.pr, pr))) ?? { members: [{ pr, depth: 0 }] };
-const stackOf = (pr) => groupOf(pr).members.map((member) => member.pr);
-const moveStack = (pr, projectId) => report("Move to project", async () => {
-  await updateStore((state) => moveToProject(state, stackOf(pr), projectId));
+const stackOf = (pr) =>
+  (stackGroups(shared("prs.cache.mine")?.prs ?? []).find((group) => group.members.some((member) => samePr(member.pr, pr)))?.members ?? [{ pr }]).map((member) => member.pr);
+const moveStack = (pr, spaceId) => report("Move to space", async () => {
+  await updateStore((state) => moveToSpace(state, stackOf(pr), spaceId));
   return { ok: true, quiet: true };
 });
 
-function openProjectMenu(pr) {
-  const count = store().projects.length + 2;
-  openOverlay({ mod: "prs", kind: "popup", width: 260, height: Math.min(40 + count * 28, 420), props: { mode: "projectMenu", pr } });
-}
-
-function openProjectEditor({ project = null, pr = null } = {}) {
-  openOverlay({ mod: "prs", kind: "dialog", width: 440, height: 300, props: { mode: "project", project, pr } });
+function openSpaceMenu(pr) {
+  const count = spaces().length + 1;
+  openOverlay({ mod: "prs", kind: "popup", width: 260, height: Math.min(40 + count * 28, 420), props: { mode: "spaceMenu", pr } });
 }
 
 function filterMatches(filter, pr) {
@@ -319,8 +314,7 @@ export default class Prs extends View {
     if (this.mode === "filter") this.initFilterEditor(p, cx);
     if (this.mode === "workflow") this.initWorkflowEditor(p, cx);
     if (this.mode === "addPr") this.initAddPr(cx);
-    if (this.mode === "project") this.initProjectEditor(p);
-    if (["menu", "confirm", "projectMenu"].includes(this.mode)) this.handle.focus();
+    if (["menu", "confirm", "spaceMenu"].includes(this.mode)) this.handle.focus();
   }
 
   initPanel(cx) {
@@ -399,6 +393,7 @@ export default class Prs extends View {
       if (this.leader) this.answerClaudeRequest();
       if (this.leader) this.refreshOnReturn(cx);
       if (this.leader) this.pollDue(cx);
+      if (this.leader) this.rememberSpaces();
       const refreshAll = shared("prs.refreshAll") ?? null;
       if (this.leader && refreshAll !== this.seenRefreshAll) {
         this.seenRefreshAll = refreshAll;
@@ -768,10 +763,8 @@ export default class Prs extends View {
         return this.renderWorkflowEditor(t);
       case "addPr":
         return this.renderAddPr(t);
-      case "projectMenu":
-        return this.renderProjectMenu(t);
-      case "project":
-        return this.renderProjectEditor(t);
+      case "spaceMenu":
+        return this.renderSpaceMenu(t);
       case "pick":
         return this.renderPick(t);
       default:
@@ -801,88 +794,45 @@ export default class Prs extends View {
       })));
   }
 
-  editProject(project) {
-    openProjectEditor({ project });
+  spaceByPr() {
+    return spaceByPr(stackGroups(this.mine?.prs ?? []), store(), spaces());
   }
 
-  renderProjectMenu(t) {
+  rememberSpaces() {
+    if (!this.mine || this.savingSpaces) return;
+    const open = spaces();
+    const byAgent = shared("space-tree.prs") ?? {};
+    const found = Object.fromEntries(this.mine.prs.map((pr) => [prKey(pr.repo, pr.number), findSpace(pr, { namedTab: spaceWithPrTab(pr), byAgent, spaces: open })]));
+    if (!newlyFound(store(), found, open).length) return;
+    this.savingSpaces = true;
+    updateStore((state) => Object.assign(state.foundInSpace, Object.fromEntries(newlyFound(state, found, open))))
+      .catch(() => null)
+      .finally(() => (this.savingSpaces = false));
+  }
+
+  goToSpace(id) {
+    if (props()?.overlay) closeOverlay(props().overlay);
+    else showView(WORK_NODE);
+    run("space.select", { id });
+  }
+
+  renderSpaceMenu(t) {
     const { pr, overlay } = props();
-    const current = projectOf(groupOf(pr), store())?.id ?? null;
-    const layers = stackOf(pr).length;
-    const option = (id, label) => menuItem(t, `prs-project-${id ?? "none"}`, label, () => {
+    const prs = stackOf(pr);
+    const current = spaceByPr([{ members: prs.map((item) => ({ pr: item })) }], store(), spaces()).get(prKey(pr.repo, pr.number));
+    const option = (id, label) => menuItem(t, `prs-space-${id ?? "none"}`, label, () => {
       closeOverlay(overlay);
       moveStack(pr, id);
     }, id === current ? "✓" : null);
-    return this.escapable("prs-project-menu", v_flex())
+    return this.escapable("prs-space-menu", v_flex())
       .size_full()
       .p(5)
       .overflow_y_scrollbar()
       .bg(t.popover)
       .text_size(12.5)
-      .child(div().px(8).pt(3).pb(5).text_size(11).text_color(t.dim).truncate().child(layers > 1 ? `Move this stack of ${layers} to` : `Move #${pr.number} to`))
-      .children(store().projects.map((project) => option(project.id, project.name)))
-      .child(option(null, "No project"))
-      .child(menuItem(t, "prs-project-new", "New project…", () => {
-        closeOverlay(overlay);
-        openProjectEditor({ pr });
-      }));
-  }
-
-  initProjectEditor(p) {
-    this.projectName = InputState.new({ placeholder: "e.g. Renovate key", value: p.project?.name ?? "" });
-    this.projectPrefix = InputState.new({ placeholder: "renovate-key/", value: p.project?.prefix ?? "" });
-    for (const input of [this.projectName, this.projectPrefix]) {
-      input.on("change", (_e, cx) => cx.notify());
-      input.on("submit", () => this.submitProject());
-    }
-    this.projectName.focus();
-  }
-
-  submitProject() {
-    const { project, pr, overlay } = props();
-    const name = this.projectName.value().trim();
-    if (!name) return;
-    const saved = { id: project?.id ?? newId(), name, prefix: this.projectPrefix.value().trim() };
-    report("Save project", async () => {
-      await updateStore((state) => {
-        saveProject(state, saved);
-        if (pr) moveToProject(state, stackOf(pr), saved.id);
-      });
-      closeOverlay(overlay);
-      return { ok: true, quiet: true };
-    });
-  }
-
-  deleteProject() {
-    const { project, overlay } = props();
-    report("Delete project", async () => {
-      await updateStore((state) => removeProject(state, project.id));
-      closeOverlay(overlay);
-      return { ok: true, quiet: true };
-    });
-  }
-
-  renderProjectEditor(t) {
-    const { project, overlay } = props();
-    return this.escapable("prs-project-editor", v_flex())
-      .size_full()
-      .p(18)
-      .bg(t.popover)
-      .text_color(t.foreground)
-      .text_size(12.5)
-      .child(div().text_size(15).font_semibold().child(project ? "Edit project" : "New project"))
-      .child(field(t, "Name", this.input(t, this.projectName), "Only you see it."))
-      .child(field(t, "Branch prefix", this.input(t, this.projectPrefix), "Optional. PRs whose branch starts with this join the project, in any repo."))
-      .child(div().flex_1())
-      .child(
-        h_flex()
-          .gap(8)
-          .items_center()
-          .when(Boolean(project), (el) => el.child(button(t, "prs-project-delete", "Delete project", () => this.deleteProject(), { danger: true, tooltip: "Its PRs go back to the other sections" })))
-          .child(div().flex_1())
-          .child(button(t, "prs-project-cancel", "Cancel", () => closeOverlay(overlay)))
-          .child(button(t, "prs-project-save", project ? "Save" : "Create project", () => this.submitProject(), { primary: true, disabled: !this.projectName.value().trim() })),
-      );
+      .child(div().px(8).pt(3).pb(5).text_size(11).text_color(t.dim).truncate().child(prs.length > 1 ? `Move this stack of ${prs.length} to` : `Move #${pr.number} to`))
+      .children(spaces().map((space) => option(space.id, space.machine ? `${space.name} · ${space.machine}` : space.name)))
+      .child(option(null, "No space"));
   }
 
   renderPick(t) {
@@ -1137,15 +1087,12 @@ export default class Prs extends View {
   wideMineRows(t) {
     if (!this.mine) return [empty(t, this.mineError ? `GitHub: ${this.mineError}` : "Loading your PRs…")];
     const prs = this.mineVisible().map((row) => row.pr);
-    const unfiltered = prs.length === this.mine.prs.length;
-    const sections = mineSections(this, this.mineGroups(prs)).filter((item) => item.count || (item.project && unfiltered));
-    if (!sections.length) return [empty(t, "No PRs match.")];
+    if (!prs.length) return [empty(t, "No PRs match.")];
     const rows = [];
     const columnsFit = this.wideLayout();
-    for (const item of sections) {
-      rows.push(div().px(2).child(item.project ? projectHeader(this, t, item, { size: 13 }) : section(t, `${item.label} · ${item.count}`)));
-      if (item.project && this.isFolded(item.id)) continue;
-      if (!item.count) rows.push(empty(t, "No open PRs in this project."));
+    for (const item of mineSections(this, this.mineGroups(prs))) {
+      rows.push(div().px(2).child(item.space ? spaceHeader(this, t, item, { size: 13 }) : section(t, `${item.label} · ${item.count}`)));
+      if (item.space && this.isFolded(item.id)) continue;
       for (const { part, group } of item.parts.flatMap((part) => part.groups.map((group) => ({ part, group })))) {
         const members = group.members.length > 1 ? [...group.members].reverse() : group.members;
         if (group.members.length > 1) rows.push(div().pt(6).child(stackHeader(this, t, group, { plain: false })));
@@ -1272,7 +1219,6 @@ export default class Prs extends View {
             cx.notify();
           })))
           .child(chip(t, "prs-newfilter", "+ Filter", false, () => openOverlay({ mod: "prs", kind: "dialog", width: 460, height: 640, props: { mode: "filter", scope, repos: this.knownRepos() } })))
-          .when(scope === "mine", (el) => el.child(chip(t, "prs-newproject", "+ Project", false, () => openProjectEditor())))
       )
       .child(search);
   }

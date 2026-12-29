@@ -1,11 +1,11 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run } from "herdr";
+import { run, shared, spaces } from "herdr";
 import { comparePriority } from "./github.js";
 import { step, queueFor, stackGroups, layerWaitingOn, visualAsks, fixable } from "./steps.js";
 import { CLAUDE_ICON, agentOnPr, showTab } from "./claude.js";
 import { store } from "./store.js";
-import { splitByProject } from "./projects.js";
+import { splitBySpace } from "./spaces.js";
 import { ago, tone, actionButton, badge, countPill, gateStrip, titleText, TEXT } from "./ui.js";
 import { readiness } from "./sheet.js";
 import { mergesThroughQueue } from "./actions.js";
@@ -134,16 +134,18 @@ export function splitByNeed(view, groups) {
 const partSize = (part) => part.groups.reduce((sum, group) => sum + group.members.length, 0);
 
 export function mineSections(view, groups) {
-  const { projects, loose } = splitByProject(groups, store());
+  const { spaces: own, loose } = splitBySpace(groups, spaces(), view.spaceByPr());
   return [
-    ...projects.map(({ project, groups: own }) => ({ id: `project:${project.id}`, label: project.name, project, parts: splitByNeed(view, own) })),
+    ...own.map(({ space, groups: inSpace }) => ({ id: `space:${space.id}`, label: space.name, space, parts: splitByNeed(view, inSpace) })),
     ...splitByNeed(view, loose).map((part) => ({ id: `mine:${part.id}`, label: part.label, parts: [part] })),
   ].map((section) => ({ ...section, count: section.parts.reduce((sum, part) => sum + partSize(part), 0) }));
 }
 
-export function projectHeader(view, t, section, { size = 12 } = {}) {
+export function spaceHeader(view, t, section, { size = 12 } = {}) {
   const folded = view.isFolded(section.id);
   const needs = section.parts.flatMap((part) => part.groups.flatMap((group) => group.members.filter((member) => needsYou(view, member.pr, group)))).length;
+  const picked = shared("space.colors")?.[section.space.id];
+  const color = picked?.startsWith("#") ? picked : t[picked];
   return h_flex()
     .id(`prs-${section.id}`)
     .px(6)
@@ -153,15 +155,13 @@ export function projectHeader(view, t, section, { size = 12 } = {}) {
     .items_center()
     .cursor_pointer()
     .on_click((_e, cx) => view.toggleFold(section.id, cx))
-    .on_mouse_down("right", (_e, cx) => {
-      cx.stop_propagation();
-      view.editProject(section.project);
-    })
-    .tooltip("Right-click to edit the project")
     .child(icon(t, folded ? "chevron-right" : "chevron-down", "dim", 11))
+    .when(Boolean(color), (el) => el.child(div().size(7).flex_none().rounded(4).bg(color)))
     .child(div().min_w(0).truncate().text_size(size).font_semibold().text_color(t.foreground).child(section.label))
     .child(div().flex_none().text_size(10.5).text_color(t.dim).child(String(section.count)))
-    .when(needs > 0, (el) => el.child(countPill(t, `${needs} need${needs === 1 ? "s" : ""} you`, tone(t, "warn"))));
+    .when(needs > 0, (el) => el.child(countPill(t, `${needs} need${needs === 1 ? "s" : ""} you`, tone(t, "warn"))))
+    .child(div().flex_1())
+    .child(actionButton(t, `prs-go-${section.id}`, "terminal", "Go to this space", () => view.goToSpace(section.space.id), "muted", { plain: true }));
 }
 
 export const isQuiet = (view, part, pr, group) => part.id === "waiting" || (part.id === "needs" && !needsYou(view, pr, group));
@@ -395,8 +395,7 @@ export function sidebarMine(view, t) {
   const groups = stackGroups(prs).sort((a, b) => view.repoIndex(a.repo) - view.repoIndex(b.repo));
   const rows = [];
   for (const section of mineSections(view, groups)) {
-    if (!section.count) continue;
-    rows.push(section.project ? projectHeader(view, t, section) : foldHeader(view, t, section.id, section.label, section.count));
+    rows.push(section.space ? spaceHeader(view, t, section) : foldHeader(view, t, section.id, section.label, section.count));
     if (view.isFolded(section.id)) continue;
     for (const { part, group } of section.parts.flatMap((part) => part.groups.map((group) => ({ part, group })))) {
       if (group.members.length > 1) {

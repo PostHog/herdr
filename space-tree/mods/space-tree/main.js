@@ -260,6 +260,12 @@ export default class SpaceTree extends View {
     for (const key of Object.keys(this.git)) if (!wanted.has(key)) { delete this.git[key]; delete this.gitAt[key]; }
   }
 
+  sharePrSpaces(sp, prsOf, paneOf) {
+    const spaceOfTab = new Map(sp.flatMap((s) => s.tabs.map((tab) => [tab.id, s.id])));
+    const bySpace = Object.fromEntries([...prsOf].flatMap(([address, prs]) => prs.map((pr) => [`${pr.repo}#${pr.number}`, spaceOfTab.get(paneOf.get(address)?.tab)])).filter(([, space]) => space).sort(([a], [b]) => a.localeCompare(b)));
+    if (JSON.stringify(bySpace) !== JSON.stringify(shared("space-tree.prs") ?? {})) setShared("space-tree.prs", bySpace);
+  }
+
   cwdOf(p) {
     return p.cwd ?? this.termCwd[p.terminal] ?? null;
   }
@@ -634,6 +640,7 @@ export default class SpaceTree extends View {
       return { address: p.terminal, tab_name: tabName.get(p.tab), status: p.status, on: machine || null, git: g ? { ...g, repo: this.remotes[`${machine}\0${g.top}`]?.repo ?? null } : null, work: this.work[p.terminal] ?? null };
     });
     const prsOf = prsByAgent(openPrs, matchable, (pr) => `#${pr.number}`);
+    this.sharePrSpaces(sp, prsOf, paneOf);
     const sharing = new Map();
     for (const agent of matchable) {
       if (!agent.git || agent.git.linked) continue;

@@ -54,6 +54,8 @@ export function agentOnPr(pr) {
   return agents().find((agent) => names.includes(agent.tab_name)) ?? null;
 }
 
+export const spaceWithPrTab = (pr) => findTab(...prTabNames(pr))?.space ?? null;
+
 async function showNamedTab(pr) {
   const open = findTab(...prTabNames(pr));
   if (!open) return null;
