@@ -1,6 +1,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, shared, spaces, layoutOptions } from "herdr";
+import { run, shared, spaces } from "herdr";
+import * as herdr from "herdr";
 import { comparePriority } from "./github.js";
 import { step, queueFor, stackGroups, layerWaitingOn, visualAsks, fixable } from "./steps.js";
 import { CLAUDE_ICON, agentOnPr, showTab } from "./claude.js";
@@ -139,7 +140,7 @@ export function spaceMark(t, id, spaceId) {
   if (!space) return box;
   const picked = shared("space.colors")?.[space.id];
   const color = (picked?.startsWith("#") ? picked : t[picked]) ?? t.accent;
-  const glyph = layoutOptions().space_marks === "color" ? null : shared("space-tree.icons")?.[space.id];
+  const glyph = herdr.layoutOptions?.().space_marks === "color" ? null : shared("space-tree.icons")?.[space.id];
   return box
     .id(`${id}-space`)
     .tooltip(space.name)

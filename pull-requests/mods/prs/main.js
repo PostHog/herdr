@@ -13,7 +13,7 @@ import { fetchServices, isIncident, queueService, statusOverview } from "./statu
 import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, splitByNeed, spaceMark, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
 import { spaceByPr, moveToSpace, newlyFound, findSpace } from "./spaces.js";
 import { visualAsks, stackGroups, withoutDraftStacks, step, queueFor, withTrunkQueue, fixable } from "./steps.js";
-import { openClaude, pasteIntoClaude, spaceWithPrTab, CLAUDE_ICON } from "./claude.js";
+import { openClaude, pasteIntoClaude, spaceWithPrTab, recentBranchSpaces, CLAUDE_ICON } from "./claude.js";
 import { ago, button, iconButton, glyphButton, textIconButton, chip, badge, section, empty, field, menuItem, SPINNER, tone, TEXT, tint, avatar, countPill, codePill, gateStrip, titleText, readable } from "./ui.js";
 import { readiness, groupChecks, rowMatches, tallyChecks, tallyText, tallyLabel, worstBucket, mergeStateNote, changeShape, parseMarkdown } from "./sheet.js";
 
@@ -392,7 +392,6 @@ export default class Prs extends View {
     this.wasOnPage = pageShown();
     this.seenOpenRequest = requested?.at ?? null;
     this.seenClaudeRequest = shared(CLAUDE_REQUEST)?.at ?? null;
-    this.seenActionRequest = shared(ACTION_REQUEST)?.at ?? null;
     if (this.leader) cx.timer.every(ACTION_REQUEST_EVERY_MS, () => this.answerActionRequest());
     cx.timer.every(1500, (cx) => {
       if (this.leader) this.publishStatus();
@@ -445,8 +444,8 @@ export default class Prs extends View {
 
   answerActionRequest() {
     const request = shared(ACTION_REQUEST);
-    if (!request?.pr || request.at === this.seenActionRequest) return;
-    this.seenActionRequest = request.at;
+    if (!request?.pr) return;
+    setShared(ACTION_REQUEST, null);
     if (Date.now() - request.at > ACTION_REQUEST_TTL_MS) return;
     NAMED[request.name]?.(request.pr);
   }
@@ -812,16 +811,20 @@ export default class Prs extends View {
     return spaceByPr(stackGroups(this.mine?.prs ?? []), store(), spaces());
   }
 
-  rememberSpaces() {
+  async rememberSpaces() {
     if (!this.mine || this.savingSpaces) return;
-    const open = spaces();
-    const byAgent = shared("space-tree.prs") ?? {};
-    const found = Object.fromEntries(this.mine.prs.map((pr) => [prKey(pr.repo, pr.number), findSpace(pr, { namedTab: spaceWithPrTab(pr), byAgent, spaces: open })]));
-    if (!newlyFound(store(), found, open).length) return;
     this.savingSpaces = true;
-    updateStore((state) => Object.assign(state.foundInSpace, Object.fromEntries(newlyFound(state, found, open))))
-      .catch(() => null)
-      .finally(() => (this.savingSpaces = false));
+    try {
+      const byAgent = shared("space-tree.prs") ?? {};
+      const open = new Set(spaces().map((space) => space.id));
+      const unplaced = this.mine.prs.filter((pr) => !open.has(store().foundInSpace[prKey(pr.repo, pr.number)]));
+      const found = Object.fromEntries(await Promise.all(unplaced.map(async (pr) => [prKey(pr.repo, pr.number), await findSpace(pr, { namedTab: spaceWithPrTab(pr), byAgent, spacesOnBranch: recentBranchSpaces })])));
+      if (!newlyFound(store(), found, spaces()).length) return;
+      await updateStore((state) => Object.assign(state.foundInSpace, Object.fromEntries(newlyFound(state, found, spaces()))));
+    } catch {
+    } finally {
+      this.savingSpaces = false;
+    }
   }
 
   async moveTo(spaceId) {

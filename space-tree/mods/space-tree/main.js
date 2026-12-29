@@ -612,8 +612,6 @@ export default class SpaceTree extends View {
     const glyphs = this.lucide ? shared("space-tree.icons") ?? {} : {};
     const avatars = shared("space-tree.avatars") ?? {};
     const openPrs = (shared("prs.cache.mine")?.prs ?? []).filter((pr) => pr.state === "OPEN" && pr.mine);
-    if (narrow()) return this.rail(t, sp);
-
     const ps = panes();
     const all = terminals().filter((k) => k.state === "live");
     const paneOf = new Map(ps.filter((p) => p.terminal).map((p) => [p.terminal, p]));
@@ -645,6 +643,8 @@ export default class SpaceTree extends View {
     });
     const prsOf = prsByAgent(openPrs, matchable, (pr) => `#${pr.number}`);
     this.sharePrSpaces(sp, prsOf, paneOf);
+    if (narrow()) return this.rail(t, sp);
+
     const sharing = new Map();
     for (const agent of matchable) {
       if (!agent.git || agent.git.linked) continue;

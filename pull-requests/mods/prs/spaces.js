@@ -33,10 +33,9 @@ export function newlyFound(state, found, spaces) {
   return Object.entries(found).filter(([key, id]) => open.has(id) && !open.has(state.foundInSpace[key]));
 }
 
-export function findSpace(pr, { namedTab, byAgent, spaces }) {
+export async function findSpace(pr, { namedTab, byAgent, spacesOnBranch }) {
   if (namedTab) return namedTab;
   if (byAgent[keyOf(pr)]) return byAgent[keyOf(pr)];
-  if (!pr.headRef || pr.headRef === pr.baseRef || ["main", "master"].includes(pr.headRef)) return null;
-  const onBranch = spaces.filter((space) => space.branch === pr.headRef);
+  const onBranch = await spacesOnBranch(pr);
   return onBranch.length === 1 ? onBranch[0].id : null;
 }

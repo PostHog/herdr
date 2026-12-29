@@ -45,11 +45,12 @@ test("the first open space a PR is found in sticks", () => {
   assert.deepEqual(newlyFound(state({ [key(1)]: "security", [key(2)]: "gone" }), found, spaces), [[key(2), "charts"]]);
 });
 
-test("a PR's tab comes first, then its agent, then the one space on its branch", () => {
+test("a PR's tab comes first, then its agent, then the one space of its repo on its branch", async () => {
   const own = pr(1, "chart-fix");
-  assert.equal(findSpace(own, { namedTab: "a", byAgent: { [key(1)]: "b" }, spaces }), "a");
-  assert.equal(findSpace(own, { namedTab: null, byAgent: { [key(1)]: "b" }, spaces }), "b");
-  assert.equal(findSpace(own, { namedTab: null, byAgent: {}, spaces }), "charts");
-  assert.equal(findSpace(own, { namedTab: null, byAgent: {}, spaces: [charts, { ...security, branch: "chart-fix" }] }), null);
-  assert.equal(findSpace(pr(2, "master"), { namedTab: null, byAgent: {}, spaces: [{ ...charts, branch: "master" }] }), null);
+  const onBranch = (...found) => async () => found;
+  assert.equal(await findSpace(own, { namedTab: "a", byAgent: { [key(1)]: "b" }, spacesOnBranch: onBranch(charts) }), "a");
+  assert.equal(await findSpace(own, { namedTab: null, byAgent: { [key(1)]: "b" }, spacesOnBranch: onBranch(charts) }), "b");
+  assert.equal(await findSpace(own, { namedTab: null, byAgent: {}, spacesOnBranch: onBranch(charts) }), "charts");
+  assert.equal(await findSpace(own, { namedTab: null, byAgent: {}, spacesOnBranch: onBranch(charts, security) }), null);
+  assert.equal(await findSpace(own, { namedTab: null, byAgent: {}, spacesOnBranch: onBranch() }), null);
 });
