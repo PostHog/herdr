@@ -10,7 +10,7 @@ import { props, spaces, panes, terminals, machines, focused, run, openOverlay, e
 // Herdr releases before layout options lack this export, and a missing named import fails the whole module.
 import * as herdr from "herdr";
 import { loadEvents, workOf, prsByAgent } from "./agent-links.js";
-import { leastUsed, withoutRepeats } from "./colors.js";
+import { PALETTE_NAME, leastUsed, toPalette, inkOn } from "./colors.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -280,9 +280,11 @@ export default class SpaceTree extends View {
       kept[s.id] = leastUsed(kept);
       changed = true;
     }
-    if (sp.length && !localStorage.getItem("repeatsRecolored")) {
-      localStorage.setItem("repeatsRecolored", "true");
-      Object.assign(kept, withoutRepeats(kept, sp.map((s) => s.id)));
+    if (sp.length && localStorage.getItem("palette") !== PALETTE_NAME) {
+      localStorage.setItem("palette", PALETTE_NAME);
+      const t = theme();
+      const hexOf = (color) => [color, t[color], MARK[color]].find((value) => /^#[0-9a-f]{6}$/i.test(value ?? ""));
+      Object.assign(kept, toPalette(kept, sp.map((s) => s.id), hexOf));
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
@@ -482,7 +484,7 @@ export default class SpaceTree extends View {
         ? h_flex().size(18).flex_none().items_center().justify_center().child(div().size(9).rounded(3).bg(color?.startsWith("#") ? color : t[color] ?? fill))
         : !glyph && avatar
         ? image(avatar).size(18).flex_none().rounded(5)
-        : h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_color("#ffffff")
+        : h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_color(/^#[0-9a-f]{6}$/i.test(fill) ? inkOn(fill) : "#ffffff")
           .child(glyph ? svg(`${LUCIDE_DIR}/icons/${glyph}.svg`).size(12) : div().text_size(10.5).font_bold().child([...s.name][0]?.toUpperCase() ?? "?")))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(s.name))
       .when(!open && Boolean(top), (el) => el.child(this.status(t, top)))

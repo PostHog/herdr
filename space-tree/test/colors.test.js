@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PALETTE, leastUsed, withoutRepeats } from "../mods/space-tree/colors.js";
+import { PALETTE, leastUsed, toPalette, inkOn } from "../mods/space-tree/colors.js";
 
 test("every space gets its own color until the palette runs out", () => {
   const colors = {};
@@ -10,14 +10,25 @@ test("every space gets its own color until the palette runs out", () => {
   assert.equal(leastUsed(colors), PALETTE[0]);
 });
 
-test("the first space keeps a repeated color and later ones get a free one", () => {
-  const colors = { a: "ansi6", b: "ansi3", c: "ansi3", d: "ansi6", e: "#123456" };
-  assert.deepEqual(withoutRepeats(colors, ["a", "b", "c", "d", "e"]), { a: "ansi6", b: "ansi3", c: "ansi4", d: "ansi5", e: "#123456" });
+test("spaces move to the closest of the most distinct colors, one each", () => {
+  const theme = { ansi1: PALETTE[3] };
+  const firstFour = PALETTE.slice(0, 4);
+  const hexOf = (color) => theme[color] ?? (color.startsWith("#") ? color : undefined);
+  const moved = toPalette({ a: "ansi1", b: PALETTE[3], c: PALETTE[5], d: "unknown" }, ["a", "b", "c", "d"], hexOf);
+  assert.equal(moved.a, PALETTE[3]);
+  assert.equal(new Set([moved.a, moved.b, moved.c]).size, 3);
+  assert.ok([moved.a, moved.b, moved.c].every((color) => firstFour.includes(color)));
+  assert.equal(moved.d, "unknown");
 });
 
-test("repeats stay when no color is free", () => {
+test("a space past the end of the palette shares its closest color", () => {
   const colors = Object.fromEntries([...PALETTE, PALETTE[0]].map((color, id) => [`s${id}`, color]));
-  assert.deepEqual(withoutRepeats(colors, Object.keys(colors)), colors);
+  assert.deepEqual(toPalette(colors, Object.keys(colors), (color) => color), colors);
+});
+
+test("ink is dark on pale colors and light on deep ones", () => {
+  assert.equal(inkOn("#f1e4ff"), "#1b1b1f");
+  assert.equal(inkOn("#5c4c59"), "#ffffff");
 });
 
 test("the picker's copy of colors.js matches the tree's", () => {

@@ -5,8 +5,8 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { props, closeOverlay, theme, spaces, shared, setShared, layoutOptions } from "herdr";
-import { PALETTE } from "./colors.js";
+import { props, closeOverlay, theme, spaces, shared, setShared } from "herdr";
+import { PALETTE, inkOn } from "./colors.js";
 import { FEATURED, iconPath, loadLucide } from "./lucide.js";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -65,8 +65,6 @@ export default class SpaceTreeIcon extends View {
   }
 
   swatch(t, color, current) {
-    const asDots = layoutOptions().space_marks === "color";
-    const fill = color.startsWith("#") ? color : (asDots ? t[color] : MARK[color]) ?? t.accent;
     const colors = shared("space.colors") ?? {};
     const others = spaces().filter((s) => s.id !== props()?.space && colors[s.id] === color).map((s) => s.name);
     return h_flex()
@@ -82,7 +80,7 @@ export default class SpaceTreeIcon extends View {
       .hover((s) => s.bg(t.hover))
       .when(others.length > 0, (el) => el.tooltip(`Also used by ${others.join(", ")}`))
       .on_click((_e, cx) => this.pickColor(color, cx))
-      .child(div().size(18).rounded(6).bg(fill));
+      .child(div().size(18).rounded(6).bg(color));
   }
 
   swatches(t, current) {
@@ -115,7 +113,7 @@ export default class SpaceTreeIcon extends View {
       .hover((s) => s.bg(t.hover))
       .child(!name && avatar
         ? image(avatar).size(22).rounded(6)
-        : h_flex().size(22).rounded(6).bg(fill).items_center().justify_center().text_color("#ffffff")
+        : h_flex().size(22).rounded(6).bg(fill).items_center().justify_center().text_color(/^#[0-9a-f]{6}$/i.test(fill) ? inkOn(fill) : "#ffffff")
           .child(name ? svg(iconPath(name)).size(14) : div().text_size(12).font_bold().child([...(space?.name ?? "?")][0].toUpperCase())));
     const rows = [];
     const list = choices(this.tags, this.query);

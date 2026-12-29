@@ -1,4 +1,4 @@
-// Herdr's space menu (from its `menu` mod) with one more item: "Change icon or color",
+// Herdr's space menu (from its `menu` mod) with one more item: "Change icon",
 // which opens the space tree's picker for the space.
 
 import { View, div, svg } from "gpui-kit";
@@ -20,7 +20,7 @@ async function checkout(folder, on) {
 function items(id, git) {
   return [
     ["Rename", "space.rename", { id }, "square-pen"],
-    ["Change icon or color", "icon", { space: id }, "layers"],
+    ["Change icon", "icon", { space: id }, "layers"],
     ...(git ? [["New worktree", "worktree", { space: id, action: "new" }, "git-branch"], ["Open worktree", "worktree", { space: id, action: "open" }, "git-branch"]] : []),
     ...(git === "linked" ? [["Remove worktree", "worktree", { space: id, action: "remove" }, "git-branch"]] : []),
     ["Close", "space.close", { id }, "x"],
