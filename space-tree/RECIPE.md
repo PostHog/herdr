@@ -2,6 +2,8 @@
 
 The `Pull-Requests` layout with one tree in place of the spaces and agents lists: spaces, then their terminals and agents, then each agent's sub-agents.
 
+<img src="preview.png" alt="The space tree above the PR panel, with made-up spaces and PRs" width="372">
+
 ## What you see
 
 - With another machine added (`hc machine ls`), spaces sit under a header per machine: "This computer" first, then each machine by name, with a dot that's green while connected, its state when it isn't (loading, asleep), a `+` for a new space there, and a chevron that folds it.
