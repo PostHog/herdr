@@ -1,9 +1,9 @@
-export const PALETTE_NAME = "daifuku-delights";
+export const PALETTE_NAME = "ex-24";
 export const PALETTE = [
-  "#ca7fbc", "#3d636b", "#f1e4fd", "#9fb278", "#9c5864", "#a5b7e2",
-  "#e7d388", "#748ab2", "#bd8269", "#5b7f6f", "#e4bbf7", "#789a73",
-  "#d79dd9", "#dbb57a", "#bbd1ee", "#8f9ed5", "#f1dfc1", "#5e4f5d",
-  "#ce976b", "#ad6d66", "#58778e", "#bb729f", "#ab6581", "#c3c380",
+  "#77ae2a", "#8a5fc8", "#f5f8ad", "#9e200b", "#0e634b", "#69bfd8",
+  "#c78043", "#287f9d", "#a1db5f", "#93edf6", "#9aa6ff", "#e2a65e",
+  "#24983c", "#b65d24", "#ffe47c", "#6f207e", "#1a4c69", "#747575",
+  "#adaeae", "#edf8f0", "#c6d8d6", "#c7faff", "#44103f", "#012b34",
 ];
 
 const DARK_INK = "#1b1b1f";
