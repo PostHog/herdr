@@ -816,14 +816,17 @@ export default class Prs extends View {
     run("space.select", { id });
   }
 
-  renderSpaceMenu(t) {
+  async moveTo(spaceId) {
     const { pr, overlay } = props();
+    await moveStack(pr, spaceId);
+    closeOverlay(overlay);
+  }
+
+  renderSpaceMenu(t) {
+    const { pr } = props();
     const prs = stackOf(pr);
     const current = spaceByPr([{ members: prs.map((item) => ({ pr: item })) }], store(), spaces()).get(prKey(pr.repo, pr.number));
-    const option = (id, label) => menuItem(t, `prs-space-${id ?? "none"}`, label, () => {
-      closeOverlay(overlay);
-      moveStack(pr, id);
-    }, id === current ? "✓" : null);
+    const option = (id, label) => menuItem(t, `prs-space-${id ?? "none"}`, label, () => this.moveTo(id), id === current ? "✓" : null);
     return this.escapable("prs-space-menu", v_flex())
       .size_full()
       .p(5)
