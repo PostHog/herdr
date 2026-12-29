@@ -76,9 +76,10 @@ export async function resolveThread(threadId) {
   return { ok: true, message: "Thread resolved." };
 }
 
-export async function openUrl(url) {
-  await exec("open", [url]);
-  return { ok: true, quiet: true };
+export async function openUrl(url, event) {
+  const inBackground = Boolean(event?.modifiers?.platform);
+  const result = await exec("open", inBackground ? ["-g", url] : [url]);
+  return { ok: result.code === 0, quiet: true };
 }
 
 export async function copyText(text, what = "Copied") {
