@@ -57,6 +57,26 @@ test("the rest of a stack keeps its space after the layer that was found or move
   }
 });
 
+test("any layer can merge without the rest changing space, whatever each layer was found in or moved to", () => {
+  const values = [undefined, "charts", "security", "gone"];
+  const pick = (options, index) => Object.fromEntries([1, 2, 3].map((n, at) => [key(n), options[Math.floor(index / options.length ** at) % options.length]]).filter(([, id]) => id !== undefined));
+  const layers = [pr(1), pr(2), pr(3)];
+  const moves = [...values, null];
+  for (let f = 0; f < values.length ** 3; f++) for (let d = 0; d < values.length ** 3; d++) for (let m = 0; m < moves.length ** 3; m += 3) {
+    const saved = state(pick(values, f), pick(moves, m));
+    const found = pick(values, d);
+    const unsaved = unsavedSpaces([stack(...layers)], saved, found, spaces);
+    Object.assign(saved.movedToSpace, unsaved.movedToSpace);
+    Object.assign(saved.foundInSpace, unsaved.foundInSpace);
+    const shown = spaceByPr([stack(...layers)], saved, spaces).get(key(1));
+    for (const merged of layers) {
+      const rest = layers.filter((layer) => layer !== merged);
+      const after = spaceByPr([stack(...rest)], saved, spaces);
+      for (const layer of rest) assert.equal(after.get(key(layer.number)), shown);
+    }
+  }
+});
+
 test("a stack moved to no space stays there", () => {
   const unsaved = unsavedSpaces([stack(pr(1), pr(2))], state({}, { [key(1)]: null }), {}, spaces);
   assert.deepEqual(unsaved.movedToSpace, { [key(2)]: null });
