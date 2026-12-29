@@ -35,7 +35,7 @@ test("a session is on the PRs its sub-agents pushed", async () => {
   rmSync(folder, { recursive: true });
 });
 
-test("the scan reads the newest sub-agents first and stops at its limit", async () => {
+test("the scan leaves out the oldest sub-agents past its limit, and the last push is the current branch", async () => {
   const folder = mkdtempSync(join(tmpdir(), "agent-links-"));
   const transcript = join(folder, "session.jsonl");
   mkdirSync(join(folder, "session", "subagents"), { recursive: true });
@@ -48,7 +48,10 @@ test("the scan reads the newest sub-agents first and stops at its limit", async 
   }
   const exec = async (command, args) => ({ code: 0, stdout: execFileSync(command, args, { encoding: "utf8" }) });
   const { events } = await loadEvents({ id: "s", transcript }, { readTextFile: async () => null, exec, linksDir: folder, repo: "a/b", subAgentsScanMax: 1500 });
-  assert.deepEqual(events.map((event) => event.branch), ["newest", "middle", "own"]);
+  assert.deepEqual(events.map((event) => event.branch), ["middle", "newest", "own"]);
+  writeFileSync(transcript, "nothing pushed here\n");
+  const quiet = await loadEvents({ id: "s", transcript: `${folder}/./session.jsonl` }, { readTextFile: async () => null, exec, linksDir: folder, repo: "a/b" });
+  assert.equal(workOf(quiet.events, Date.now()).current.branch, "newest");
   rmSync(folder, { recursive: true });
 });
 

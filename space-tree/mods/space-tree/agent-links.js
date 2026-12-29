@@ -137,11 +137,14 @@ const SUB_AGENTS_SCAN_MAX = 40000000;
 const SCAN_SCRIPT = `{
   find "\${2%.jsonl}/subagents" -name '*.jsonl' -mtime -3 -exec ls -t {} + 2>/dev/null | {
     left=$4
+    oldest_first=
     while [ "$left" -gt 0 ] && IFS= read -r file; do
-      tail -c "$1" "$file"
       size=$(wc -c < "$file")
       left=$((left - (size < $1 ? size : $1)))
+      oldest_first="$file
+$oldest_first"
     done
+    printf %s "$oldest_first" | while IFS= read -r file; do tail -c "$1" "$file"; done
   }
   tail -c "$1" "$2"
 } | grep -oE "$3"`;
