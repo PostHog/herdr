@@ -49,7 +49,7 @@ A full-window timeline of your PRs on their way to production: checks, the Trunk
   - an agent on the PR's branch or head commit in a checkout of its own: a git worktree, or the only agent in that checkout. Agents that share your main checkout all see its branch, whatever each works on, so that branch says nothing about them;
   - what a Claude Code session did: pushed the PR's branch, opened it, sent it to the queue, ran git in its worktree, or ran `gh pr` on it, from the last 3 days. Talking about a PR, or only running `gh pr` on it, isn't enough on its own. The branch it worked on last counts most.
 
-  Each PR goes to the agent with the most of this. A session's actions come from the link hook below; a session without its notes is read from the last 3 MB of its transcript.
+  Each PR goes to the agent with the most of this. A session's actions come from the link hook below; a session without its notes is read from the last 3 MB of its transcript, and of each of its sub-agents' transcripts from the last three days.
 - **Link agents** in the top bar adds a `PostToolUse` hook for Bash to Claude Code's `settings.json` (in `$CLAUDE_CONFIG_DIR`, else `~/.claude`), after a confirmation that says what it does. The hook is `mods/pr-timeline/link-hook.sh`, plain `sh`, `grep` and `sed`, and always exits 0. After each Bash command it appends to `data/agent-links/<session id>.jsonl` under Herdr's home:
   - `checkout`: the repo, branch and folder the command's git work ran in, and whether it's a worktree, when the command `cd`'d or `-C`'d somewhere, switched branch, or ran in a worktree. Git work in a checkout other sessions share notes nothing;
   - `push`: each branch git's output says it pushed, with the repo from its `To` line;

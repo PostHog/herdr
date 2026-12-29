@@ -133,6 +133,7 @@ export const matchAgent = (pr, agents, short) => rankAgents(pr, agents, short)[0
 export const TRANSCRIPT_PATTERN = String.raw`git push( +-[-a-z=]+)* +origin +[A-Za-z0-9._/:-]+|(\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,}) +[^ \"]+ +-> +[^ \"]+|github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+|gh pr [a-z-]+ +[0-9]+|trunk merge +[0-9]+`;
 const SCAN_TAIL = 3000000;
 const SCAN_EVERY = 2 * MIN;
+const SCAN_SCRIPT = `{ find "\${2%.jsonl}/subagents" -name '*.jsonl' -mtime -3 2>/dev/null; printf '%s\\n' "$2"; } | while IFS= read -r file; do tail -c "$1" "$file"; done | grep -oE "$3"`;
 const scans = new Map();
 
 // A Claude Code session ({ id, transcript, on }) -> { linked, events }. `io` carries Herdr's
@@ -143,7 +144,7 @@ export async function loadEvents(session, io) {
   // The scan's lines are kept, not its events: the repo they belong to can be learned later.
   let cached = scans.get(session.transcript);
   if (!cached || Date.now() - cached.at >= SCAN_EVERY) {
-    const result = await io.exec("sh", ["-c", 'tail -c "$1" "$2" | grep -oE "$3"', "sh", String(SCAN_TAIL), session.transcript, TRANSCRIPT_PATTERN], { on: session.on, timeout: 15000 }).catch(() => null);
+    const result = await io.exec("sh", ["-c", SCAN_SCRIPT, "sh", String(SCAN_TAIL), session.transcript, TRANSCRIPT_PATTERN], { on: session.on, timeout: 15000 }).catch(() => null);
     cached = { at: Date.now(), lines: result?.stdout ? result.stdout.split("\n") : [] };
     scans.set(session.transcript, cached);
   }
