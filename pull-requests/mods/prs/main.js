@@ -26,6 +26,8 @@ const STALE_AFTER_MS = 20000;
 const UNFOCUSED_SLOWDOWN = 3;
 const CLAUDE_REQUEST = "prs.claude.request";
 const CLAUDE_REQUEST_TTL_MS = 15000;
+const CHECK_SHOWN_MS = 1000;
+const CHECKED_ACTIONS = new Set(["copyLink", "open"]);
 const VIEW_STACK = "pr-center";
 const PAGE_NODE = "prs-page";
 const WORK_NODE = "work";
@@ -169,7 +171,7 @@ async function act(pr, what, title, work, { refresh = true } = {}) {
   const key = busyKey(pr, what);
   setBusy(key, true);
   try {
-    await report(title, work);
+    return await report(title, work);
   } finally {
     setBusy(key, false);
     if (refresh) refreshSoon();
@@ -178,12 +180,15 @@ async function act(pr, what, title, work, { refresh = true } = {}) {
 
 export const NAMED = {
   details: (pr) => openOverlay({ mod: "prs", kind: "dialog", width: 900, height: 820, props: { mode: "sheet", pr } }),
-  open: (pr) => openUrl(pr.url),
+  open: (pr, event) => openUrl(pr.url, event),
   claude: (pr) => claudeOn(pr),
-  copyLink: (pr) => act(pr, "copy", "Copy link", () => copyText(markdownLink(pr), "Copied a Markdown link."), { refresh: false }),
+  copyLink: (pr) => act(pr, "copy", "Copy link", async () => {
+    const result = await copyText(markdownLink(pr));
+    return { ...result, quiet: result.ok };
+  }, { refresh: false }),
   merge: (pr) => act(pr, "merge", isTrunkPr(pr) || usesTrunk(pr) ? `Send #${pr.number} to Trunk` : `Merge #${pr.number}`, () => mergePr(pr)),
   dequeue: (pr) => act(pr, "dequeue", `Remove #${pr.number} from the queue`, () => dequeue(pr.number)),
-  openUrl: (pr) => openUrl(pr.url),
+  openUrl: (pr, event) => openUrl(pr.url, event),
   markReady: (pr) => act(pr, "ready", `Mark #${pr.number} ready for review`, () => markReady(pr)),
   updateBranch: (pr) => act(pr, "update", `Update #${pr.number}`, () => updateBranch(pr)),
   rerunFailed: (pr) => act(pr, "rerun", `Rerun failed checks on #${pr.number}`, () => rerunFailed(pr)),
@@ -220,12 +225,12 @@ const CONFIRM = {
   approve: (pr) => ({ title: "Approve this PR?", detail: `${pr.repo}#${pr.number} "${pr.title}" by @${pr.author}, at ${pr.headSha?.slice(0, 7) ?? "its current head"}.`, label: "Approve" }),
 };
 
-function choose(name, pr) {
+function choose(name, pr, event) {
   if (CONFIRM[name]) {
     openOverlay({ mod: "prs", kind: "dialog", width: 420, height: 190, props: { mode: "confirm", name, pr } });
     return;
   }
-  NAMED[name](pr);
+  return NAMED[name](pr, event);
 }
 
 function menuEntries(pr, scope) {
@@ -284,6 +289,7 @@ export default class Prs extends View {
     const p = props() ?? {};
     this.mode = p.mode ?? "panel";
     this.handle = cx.focus_handle();
+    this.checked = new Map();
     cx.spawn(async (cx) => {
       await loadStore();
       cx.notify();
@@ -589,8 +595,27 @@ export default class Prs extends View {
     }
   }
 
-  act(name, pr) {
-    choose(name, pr);
+  act(name, pr, event) {
+    return choose(name, pr, event);
+  }
+
+  actWithCheck(name, pr, event, cx) {
+    const key = `${name}:${prKey(pr.repo, pr.number)}`;
+    cx.spawn(async (cx) => {
+      const result = await choose(name, pr, event);
+      if (!result?.ok) return;
+      const click = {};
+      this.checked.set(key, click);
+      cx.notify();
+      await cx.sleep(CHECK_SHOWN_MS);
+      if (this.checked.get(key) !== click) return;
+      this.checked.delete(key);
+      cx.notify();
+    });
+  }
+
+  showsCheck(name, pr) {
+    return this.checked.has(`${name}:${prKey(pr.repo, pr.number)}`);
   }
 
   menu(pr, scope) {
@@ -745,9 +770,9 @@ export default class Prs extends View {
       .bg(t.popover)
       .text_size(12.5)
       .child(div().px(8).pt(3).pb(5).text_size(11).text_color(t.dim).truncate().child(`#${p.pr.number} ${p.pr.title}`))
-      .children(menuEntries(p.pr, p.scope).map(([name, label]) => menuItem(t, `prs-menu-${name}`, label, () => {
+      .children(menuEntries(p.pr, p.scope).map(([name, label]) => menuItem(t, `prs-menu-${name}`, label, (event) => {
         closeOverlay(p.overlay);
-        choose(name, p.pr);
+        choose(name, p.pr, event);
       })));
   }
 
@@ -967,7 +992,12 @@ export default class Prs extends View {
       .items_center()
       .when(shown && columnsFit.quick, (el) => el
         .child(glyphButton(t, `prs-q-${scope}-${pr.number}-claude`, image(CLAUDE_ICON).size(14), "Claude Code on this PR", () => choose("claude", pr)))
-        .children(entries.map(([name, iconName, label]) => iconButton(t, `prs-q-${scope}-${pr.number}-${name}`, iconName, label, () => choose(name, pr))))
+        .children(entries.map(([name, iconName, label]) => {
+          const id = `prs-q-${scope}-${pr.number}-${name}`;
+          if (!CHECKED_ACTIONS.has(name)) return iconButton(t, id, iconName, label, () => choose(name, pr));
+          const checked = this.showsCheck(name, pr);
+          return iconButton(t, id, checked ? "tick" : iconName, label, (event, cx) => this.actWithCheck(name, pr, event, cx), checked ? "ok" : "muted");
+        }))
         .child(div().w(6).flex_none()))
       .child(h_flex().flex_none().gap(4).items_center().children(leading));
   }
@@ -1278,7 +1308,7 @@ export default class Prs extends View {
               .text_color(t.muted)
               .cursor_pointer()
               .hover((s) => s.bg(t.hover).text_color(t.foreground))
-              .on_click(() => openUrl(service.url))
+              .on_click((event) => openUrl(service.url, event))
               .child("Status page")
               .child(svg("mods/prs/icons/external.svg").size(12).text_color(t.dim)),
           )),
@@ -1297,7 +1327,7 @@ export default class Prs extends View {
           .border_color(t.border)
           .cursor_pointer()
           .hover((s) => s.bg(t.hover))
-          .on_click(() => openUrl(incident.url))
+          .on_click((event) => openUrl(incident.url, event))
           .child(
             h_flex()
               .gap(8)
@@ -1331,7 +1361,7 @@ export default class Prs extends View {
       .border_1()
       .border_color(t.border)
       .bg(t.surface)
-      .when(Boolean(service.url), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => openUrl(service.url)))
+      .when(Boolean(service.url), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((event) => openUrl(service.url, event)))
       .child(
         h_flex()
           .gap(8)
@@ -1666,7 +1696,7 @@ export default class Prs extends View {
       .child(div().flex_1().min_w(0).text_size(16).font_semibold().truncate().child(pr.title))
       .when(this.loadingDetail, (el) => el.child(svg(SPINNER).size(12).spin(900).text_color(t.dim)))
       .child(iconButton(t, "prs-sheet-refresh", "refresh", "Refresh", (_e, cx) => this.loadDetail(cx)))
-      .child(iconButton(t, "prs-sheet-open", "external", "Open on GitHub", () => openUrl(pr.url)))
+      .child(iconButton(t, "prs-sheet-open", this.showsCheck("open", pr) ? "tick" : "external", "Open on GitHub", (event, cx) => this.actWithCheck("open", pr, event, cx), this.showsCheck("open", pr) ? "ok" : "muted"))
       .child(iconButton(t, "prs-sheet-close", "x", "Close", () => closeOverlay(overlay)));
   }
 
@@ -1815,7 +1845,7 @@ export default class Prs extends View {
       .children(ordered.map(([id, label, onClick]) => button(t, `prs-sheet-${id}`, label, onClick, { primary: id === primary })))
       .child(div().flex_1())
       .child(button(t, "prs-sheet-watch", pr.watching ? "Unwatch" : "Watch", () => NAMED.watch(pr), { ghost: true, icon: "eye" }))
-      .child(button(t, "prs-sheet-copy", "Copy link", () => NAMED.copyLink(pr), { ghost: true, icon: "copy" }));
+      .child(button(t, "prs-sheet-copy", "Copy link", (event, cx) => this.actWithCheck("copyLink", pr, event, cx), { ghost: true, icon: this.showsCheck("copyLink", pr) ? "tick" : "copy" }));
   }
 
   inline(t, spans, id, { size = 12.5, color = null } = {}) {
@@ -1841,7 +1871,7 @@ export default class Prs extends View {
     finish();
     const piece = (span, key) => {
       if (span.code) return div().flex_none().px(5).rounded(4).bg(t.raised).text_size(size - 1).text_color(t.foreground).child(span.text);
-      if (span.link && /^https?:\/\//.test(span.link)) return div().id(`prs-md-${id}-${key}`).flex_none().text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.8)).tooltip(span.link).on_click(() => openUrl(span.link)).child(span.text);
+      if (span.link && /^https?:\/\//.test(span.link)) return div().id(`prs-md-${id}-${key}`).flex_none().text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.8)).tooltip(span.link).on_click((event) => openUrl(span.link, event)).child(span.text);
       return div().flex_none().text_color(span.bold ? t.foreground : plainColor).when(Boolean(span.bold), (el) => el.font_semibold()).child(span.text);
     };
     return h_flex()
@@ -1939,13 +1969,13 @@ export default class Prs extends View {
               .cursor_pointer()
               .hover((el) => el.text_color(t.foreground))
               .tooltip(file.path)
-              .on_click(() => openUrl(`${pr.url}/files`))
+              .on_click((event) => openUrl(`${pr.url}/files`, event))
               .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(file.name))
               .child(div().flex_none().text_color(tone(t, "ok")).child(`+${file.additions}`))
               .child(div().flex_none().text_color(tone(t, "bad")).child(`−${file.deletions}`)),
           ),
           ...(shape.more ? [div().text_size(11.5).text_color(t.dim).child(`and ${shape.more} smaller file${shape.more === 1 ? "" : "s"}`)] : []),
-          div().id("prs-rail-diff").text_size(11.5).text_color(t.accent).cursor_pointer().on_click(() => openUrl(`${pr.url}/files`)).child("Open the diff on GitHub"),
+          div().id("prs-rail-diff").text_size(11.5).text_color(t.accent).cursor_pointer().on_click((event) => openUrl(`${pr.url}/files`, event)).child("Open the diff on GitHub"),
         ]),
       )
       .child(block("Labels", [pr.labels?.length ? h_flex().gap(4).flex_wrap().children(pr.labels.map((label) => codePill(t, label))) : div().text_size(12.5).text_color(t.dim).child("None")]))
@@ -1991,7 +2021,7 @@ export default class Prs extends View {
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .tooltip(row.name)
-      .on_click(() => row.url && openUrl(row.url))
+      .on_click((event) => row.url && openUrl(row.url, event))
       .child(div().size(8).rounded(4).flex_none().bg(color))
       .child(div().min_w(0).truncate().font_medium().child(row.title))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(row.params))
@@ -2152,7 +2182,7 @@ export default class Prs extends View {
               .child(div().flex_none().text_color(t.dim).child(`· ${ago(entry.at)}`))
               .when(Boolean(review) && entry.threads.length > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`· ${entry.threads.length} comment${entry.threads.length === 1 ? "" : "s"}`)))
               .child(div().flex_1())
-              .when(Boolean(url), (el) => el.child(iconButton(t, `prs-rv-open-${index}`, "external", "Open review on GitHub", () => openUrl(url)))),
+              .when(Boolean(url), (el) => el.child(iconButton(t, `prs-rv-open-${index}`, "external", "Open review on GitHub", (event) => openUrl(url, event)))),
           )
           .when(Boolean(body), (el) => el.child(v_flex().px(14).py(12).gap(8).rounded(10).border_1().border_color(t.border).bg(t.raised).children(this.markdown(t, body.slice(0, 1200), `rv-${index}`, { size: 13, color: t.foreground }))))
           .children(entry.threads.map((thread) => this.threadCard(t, pr, thread, { standalone: !review }))),
@@ -2189,7 +2219,7 @@ export default class Prs extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(thread.isResolved ? t.dim : t.muted).child(`${thread.path}${thread.line ? `:${thread.line}` : ""}`))
           .when(!expanded, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${thread.comments.length} comment${thread.comments.length === 1 ? "" : "s"} · Show`)))
           .when(expanded, (el) => el.child(div().text_size(11).text_color(t.dim).child("Hide")))
-          .when(standalone && Boolean(thread.comments[0]?.url), (el) => el.child(button(t, `prs-thread-open-${thread.id}`, "Open", () => openUrl(thread.comments[0].url), { small: true })))
+          .when(standalone && Boolean(thread.comments[0]?.url), (el) => el.child(button(t, `prs-thread-open-${thread.id}`, "Open", (event) => openUrl(thread.comments[0].url, event), { small: true })))
           .when(!thread.isResolved, (el) => el.child(button(t, `prs-thread-resolve-${thread.id}`, "Resolve", (_e, cx) => act(pr, "resolve", "Resolve thread", async () => {
             const result = await resolveThread(thread.id);
             this.loadDetail(cx);

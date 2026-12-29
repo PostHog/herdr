@@ -188,7 +188,7 @@ function workChips(t, pr) {
 export function rowButtons(view, t, pr, { scope, next, entry, group, plain = false }) {
   const buttons = [];
   if (scope !== "mine" || !next) return buttons;
-  for (const ask of visualAsks(pr)) buttons.push(actionButton(t, `prs-b-vis-${pr.number}-${ask.type}`, VISUAL_ICONS[ask.type] ?? "eye", `Approve ${ask.type} changes: ${ask.summary}`, () => view.act("openUrl", { ...pr, url: ask.url }), "warn", { plain, color: VISUAL_COLORS[ask.type] ?? null }));
+  for (const ask of visualAsks(pr)) buttons.push(actionButton(t, `prs-b-vis-${pr.number}-${ask.type}`, VISUAL_ICONS[ask.type] ?? "eye", `Approve ${ask.type} changes: ${ask.summary}`, (event) => view.act("openUrl", { ...pr, url: ask.url }, event), "warn", { plain, color: VISUAL_COLORS[ask.type] ?? null }));
   if (pr.isDraft && pr.mine) buttons.push(actionButton(t, `prs-b-ready-${pr.number}`, "pr", "Mark ready for review", () => view.act("markReady", pr), "ok", { plain }));
   if (next.ready && (!group || group.members.length === 1) && !entry) buttons.push(actionButton(t, `prs-b-merge-${pr.number}`, "merged", mergesThroughQueue(pr) ? "Send to queue…" : "Merge…", () => view.act("merge", pr), "ok", { plain }));
   if (next.requeue) buttons.push(actionButton(t, `prs-b-again-${pr.number}`, "merged", mergesThroughQueue(pr) ? "Send to queue again…" : "Merge again…", () => view.act("merge", pr), "ok", { plain }));
@@ -240,21 +240,22 @@ function hoverIcon(t, id, glyph, tip, onClick) {
   return div().id(id).p(2).rounded(4).flex_none().cursor_pointer().text_color(t.dim)
     .hover((el) => el.bg(t.raised).text_color(t.foreground))
     .tooltip(tip)
-    .on_click((_e, cx) => {
+    .on_click((event, cx) => {
       cx.stop_propagation();
-      onClick();
+      onClick(event, cx);
     })
     .child(glyph);
 }
 
 function linkIcons(view, t, id, pr) {
+  const glyph = (name, iconName) => view.showsCheck(name, pr) ? icon(t, "tick", "ok") : svg(ICON(iconName)).size(13);
   return h_flex()
     .flex_none()
     .gap(2)
     .items_center()
     .child(hoverIcon(t, `${id}-claude`, image(CLAUDE_ICON).size(13), "Claude Code on this PR", () => view.act("claude", pr)))
-    .child(hoverIcon(t, `${id}-copy`, svg(ICON("copy")).size(13), "Copy as Markdown link", () => view.act("copyLink", pr)))
-    .child(hoverIcon(t, `${id}-open`, svg(ICON("external")).size(13), "Open on GitHub", () => view.act("open", pr)));
+    .child(hoverIcon(t, `${id}-copy`, glyph("copyLink", "copy"), "Copy as Markdown link", (event, cx) => view.actWithCheck("copyLink", pr, event, cx)))
+    .child(hoverIcon(t, `${id}-open`, glyph("open", "external"), "Open on GitHub", (event, cx) => view.actWithCheck("open", pr, event, cx)));
 }
 
 function prRow(view, t, pr, { depth = 0, group = null, scope = "mine", quiet = false } = {}) {
