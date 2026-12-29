@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spaceByPr, orderBySpace, moveToSpace, newlyFound, findSpace } from "../mods/prs/spaces.js";
+import { spaceByPr, orderBySpace, moveToSpace, unsavedSpaces, findSpace } from "../mods/prs/spaces.js";
 
 const pr = (number, headRef = `branch-${number}`) => ({ repo: "PostHog/posthog", number, headRef, baseRef: "master" });
 const key = (number) => `PostHog/posthog#${number}`;
@@ -42,7 +42,24 @@ test("PRs follow the order of the spaces, keep their own order inside one, and c
 
 test("the first open space a PR is found in sticks", () => {
   const found = { [key(1)]: "charts", [key(2)]: "charts", [key(3)]: "gone" };
-  assert.deepEqual(newlyFound(state({ [key(1)]: "security", [key(2)]: "gone" }), found, spaces), [[key(2), "charts"]]);
+  const stacks = [stack(pr(1)), stack(pr(2)), stack(pr(3))];
+  assert.deepEqual(unsavedSpaces(stacks, state({ [key(1)]: "security", [key(2)]: "gone" }), found, spaces), { movedToSpace: {}, foundInSpace: { [key(2)]: "charts" } });
+});
+
+test("the rest of a stack keeps its space after the layer that was found or moved merges", () => {
+  for (const [saved, found] of [[state({}), { [key(1)]: "charts" }], [state({ [key(1)]: "charts" }), {}], [state({}, { [key(1)]: "charts" }), {}]]) {
+    const unsaved = unsavedSpaces([stack(pr(1), pr(2), pr(3))], saved, found, spaces);
+    Object.assign(saved.movedToSpace, unsaved.movedToSpace);
+    Object.assign(saved.foundInSpace, unsaved.foundInSpace);
+    const after = spaceByPr([stack(pr(2), pr(3))], saved, spaces);
+    assert.deepEqual([after.get(key(2)), after.get(key(3))], ["charts", "charts"]);
+    assert.deepEqual(unsavedSpaces([stack(pr(1), pr(2), pr(3))], saved, found, spaces), { movedToSpace: {}, foundInSpace: {} });
+  }
+});
+
+test("a stack moved to no space stays there", () => {
+  const unsaved = unsavedSpaces([stack(pr(1), pr(2))], state({}, { [key(1)]: null }), {}, spaces);
+  assert.deepEqual(unsaved.movedToSpace, { [key(2)]: null });
 });
 
 test("a PR's tab comes first, then its agent, then the one space of its repo on its branch", async () => {

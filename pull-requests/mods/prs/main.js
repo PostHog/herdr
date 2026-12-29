@@ -11,7 +11,7 @@ import { forgetCheckouts, checkoutFor } from "./runner.js";
 import { loadTrunk, dequeue, resetTrunk } from "./trunk.js";
 import { fetchServices, isIncident, queueService, statusOverview } from "./status.js";
 import { AUTHOR_SECTIONS, sidebarHeader, sidebarMine, sidebarReviews, sidebarRail, statusLine, prIcon, progressLine, stackHeader, gatesFor, splitByNeed, spaceMark, isQuiet, rowButtons, nextFor, needsYou, workRank } from "./sidebar.js";
-import { spaceByPr, moveToSpace, newlyFound, findSpace } from "./spaces.js";
+import { spaceByPr, moveToSpace, unsavedSpaces, findSpace } from "./spaces.js";
 import { visualAsks, stackGroups, withoutDraftStacks, step, queueFor, withTrunkQueue, fixable } from "./steps.js";
 import { openClaude, pasteIntoClaude, spaceWithPrTab, recentBranchSpaces, CLAUDE_ICON } from "./claude.js";
 import { ago, button, iconButton, glyphButton, textIconButton, chip, badge, section, empty, field, menuItem, SPINNER, tone, TEXT, tint, avatar, countPill, codePill, gateStrip, titleText, readable } from "./ui.js";
@@ -819,8 +819,14 @@ export default class Prs extends View {
       const open = new Set(spaces().map((space) => space.id));
       const unplaced = this.mine.prs.filter((pr) => !open.has(store().foundInSpace[prKey(pr.repo, pr.number)]));
       const found = Object.fromEntries(await Promise.all(unplaced.map(async (pr) => [prKey(pr.repo, pr.number), await findSpace(pr, { namedTab: spaceWithPrTab(pr), byAgent, spacesOnBranch: recentBranchSpaces })])));
-      if (!newlyFound(store(), found, spaces()).length) return;
-      await updateStore((state) => Object.assign(state.foundInSpace, Object.fromEntries(newlyFound(state, found, spaces()))));
+      const unsaved = (state) => unsavedSpaces(stackGroups(this.mine.prs), state, found, spaces());
+      const { movedToSpace, foundInSpace } = unsaved(store());
+      if (!Object.keys(movedToSpace).length && !Object.keys(foundInSpace).length) return;
+      await updateStore((state) => {
+        const next = unsaved(state);
+        Object.assign(state.movedToSpace, next.movedToSpace);
+        Object.assign(state.foundInSpace, next.foundInSpace);
+      });
     } catch {
     } finally {
       this.savingSpaces = false;

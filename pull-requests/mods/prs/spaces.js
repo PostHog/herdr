@@ -28,9 +28,22 @@ export function moveToSpace(state, prs, spaceId) {
   for (const pr of prs) state.movedToSpace[keyOf(pr)] = spaceId;
 }
 
-export function newlyFound(state, found, spaces) {
+export function unsavedSpaces(stacks, state, found, spaces) {
   const open = new Set(spaces.map((space) => space.id));
-  return Object.entries(found).filter(([key, id]) => open.has(id) && !open.has(state.foundInSpace[key]));
+  const unsaved = { movedToSpace: {}, foundInSpace: {} };
+  const isMoved = (key) => state.movedToSpace[key] === null || open.has(state.movedToSpace[key]);
+  const isFound = (key) => open.has(state.foundInSpace[key]);
+  for (const stack of stacks) {
+    const keys = stack.members.map((member) => keyOf(member.pr));
+    const moved = keys.find(isMoved);
+    if (moved) for (const key of keys) if (!isMoved(key)) unsaved.movedToSpace[key] = state.movedToSpace[moved];
+    const known = keys.filter((key) => !isFound(key) && open.has(found[key]));
+    for (const key of known) unsaved.foundInSpace[key] = found[key];
+    const spaceOf = (key) => (isFound(key) ? state.foundInSpace[key] : unsaved.foundInSpace[key]);
+    const stackSpace = spaceOf(keys.find(spaceOf));
+    if (stackSpace) for (const key of keys) if (!spaceOf(key)) unsaved.foundInSpace[key] = stackSpace;
+  }
+  return unsaved;
 }
 
 export async function findSpace(pr, { namedTab, byAgent, spacesOnBranch }) {
