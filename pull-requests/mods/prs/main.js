@@ -402,6 +402,7 @@ export default class Prs extends View {
       const refreshAll = shared("prs.refreshAll") ?? null;
       if (this.leader && refreshAll !== this.seenRefreshAll) {
         this.seenRefreshAll = refreshAll;
+        resetTrunk();
         this.loadMine(cx);
         this.loadReviews(cx);
         this.loadServices(cx);
@@ -729,6 +730,7 @@ export default class Prs extends View {
       setShared("prs.refreshAll", Date.now());
       return;
     }
+    resetTrunk();
     this.loadMine(cx);
     this.loadReviews(cx);
     this.loadServices(cx);
