@@ -85,7 +85,7 @@ export function nextFor(view, pr, group) {
   const entry = queueFor(pr, group, trunk);
   let next = step(pr, entry, trunk);
   const waitingOn = next.ready && group && group.members.length > 1 ? layerWaitingOn(group, pr, trunk) : null;
-  if (waitingOn) next = { icon: "hourglass", tone: "warn", label: `Waiting on #${waitingOn} below` };
+  if (waitingOn) next = { icon: "hourglass", tone: "warn", label: `Waiting on #${waitingOn} below`, requeue: next.requeue };
   return { next, entry };
 }
 
@@ -94,7 +94,8 @@ export function gatesFor(view, pr, group, scope = "mine") {
   if (scope !== "mine") return gates;
   const { next, entry } = nextFor(view, pr, group);
   if (!entry) return gates;
-  return gates.map((gate) => (gate.id === "queue" ? { ...gate, state: next.tone === "dim" ? "warn" : next.tone, sub: next.label } : gate));
+  const queueGate = entry.state === "Cancelled" ? { state: "warn", sub: "Removed from queue" } : { state: next.tone === "dim" ? "warn" : next.tone, sub: next.label };
+  return gates.map((gate) => (gate.id === "queue" ? { ...gate, ...queueGate } : gate));
 }
 
 export function needsYou(view, pr, group) {
@@ -347,7 +348,8 @@ export function stackHeader(view, t, group, { plain = true, foldable = false, sp
   const top = group.members.at(-1).pr;
   const steps = group.members.map((member) => step(member.pr, queueFor(member.pr, group, trunk), trunk));
   const ready = steps.filter((item) => item.ready).length;
-  const queued = trunk?.items?.[top.number] ?? (top.queue?.active ? { state: "In merge queue" } : null);
+  const topEntry = trunk?.items?.[top.number];
+  const queued = (topEntry?.state === "Cancelled" ? null : topEntry) ?? (top.queue?.active ? { state: "In merge queue" } : null);
   const all = ready === group.members.length;
   return h_flex()
     .id(`prs-stack-${group.id}`)

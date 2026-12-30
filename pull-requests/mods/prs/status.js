@@ -83,10 +83,16 @@ export async function fetchServices(services = DEFAULT_SERVICES, sleep = null) {
   return { at: Date.now(), services: await Promise.all(services.map((service) => withTimeout(service, sleep))) };
 }
 
+const TRUNK_LOGGED_OUT = "Not logged in to Trunk";
+
 export function queueService(trunk) {
   if (!trunk) return null;
   const listing = trunk.listing;
-  if (!listing) return { name: "Merge queue", url: null, level: "unknown", description: trunk.error ?? "The merge queue isn't available.", incidents: [], components: [], maintenance: [] };
+  if (!listing) {
+    const summary = trunk.error?.startsWith(TRUNK_LOGGED_OUT) ? TRUNK_LOGGED_OUT : "Can't read the merge queue";
+    const problem = trunk.repo && trunk.error ? summary : null;
+    return { name: "Merge queue", url: null, level: problem ? "warn" : "unknown", problem, description: trunk.error ?? "The merge queue isn't available.", incidents: [], components: [], maintenance: [] };
+  }
   const running = listing.running === "Running";
   return {
     name: "Merge queue",
@@ -105,8 +111,11 @@ export function statusOverview(services) {
   const troubled = services.filter(isIncident).sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level]);
   const unknown = services.filter((service) => service.level === "unknown").length;
   const level = troubled[0]?.level ?? "ok";
+  const down = troubled.filter((service) => !service.problem);
+  const problems = troubled.filter((service) => service.problem).map((service) => service.problem);
+  const outage = down.length ? [`${down.map((service) => service.name).join(", ")} ${down.length === 1 ? "has" : "have"} an incident`] : [];
   const title = troubled.length
-    ? `${troubled.map((service) => service.name).join(", ")} ${troubled.length === 1 ? "has" : "have"} an incident`
+    ? [...outage, ...problems].join(". ")
     : unknown
       ? `No incidents, but ${unknown} status page${unknown === 1 ? "" : "s"} couldn't be read`
       : "All systems operational";

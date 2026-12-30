@@ -54,6 +54,10 @@ export function withTrunkQueue(pr, entry) {
 }
 
 export function step(pr, entry, trunk) {
+  if (entry?.state === "Cancelled") {
+    const open = pr.state !== "MERGED" && pr.state !== "CLOSED";
+    return { ...step(pr, null, trunk), requeue: open && !entry.via };
+  }
   if (entry) {
     const via = entry.via ? ` via #${entry.via}` : "";
     switch (entry.state) {
@@ -62,8 +66,6 @@ export function step(pr, entry, trunk) {
       case "Failed":
       case "Pending Failure":
         return { icon: "fail", tone: "bad", label: `Queue ${entry.state === "Failed" ? "failed" : "failing"}${via}`, requeue: entry.state === "Failed" && !entry.via };
-      case "Cancelled":
-        return { icon: "ban", tone: "dim", label: "Removed from queue", requeue: !entry.via };
       case "Queued":
         return { icon: "queue", tone: "accent", label: `In merge queue${via}` };
       case "Tests Passed":
