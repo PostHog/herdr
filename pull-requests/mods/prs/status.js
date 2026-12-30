@@ -88,7 +88,7 @@ const TRUNK_LOGGED_OUT = "Not logged in to Trunk";
 export function queueService(trunk) {
   if (!trunk) return null;
   const listing = trunk.listing;
-  if (!listing) {
+  if (!listing || trunk.error) {
     const summary = trunk.error?.startsWith(TRUNK_LOGGED_OUT) ? TRUNK_LOGGED_OUT : "Can't read the merge queue";
     const problem = trunk.repo && trunk.error ? summary : null;
     return { name: "Merge queue", url: null, level: problem ? "warn" : "unknown", problem, description: trunk.error ?? "The merge queue isn't available.", incidents: [], components: [], maintenance: [] };
