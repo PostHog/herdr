@@ -17,6 +17,8 @@ const EVENT_WEIGHT = { push: 10, created: 12, queued: 8, touched: 3, checkout: 4
 const KIND_CAP = { push: 30, created: 12, queued: 16, touched: 15, checkout: 20 };
 const EVENTS_FOR = 3 * 24 * HOUR;
 const CURRENT_FOR = 24 * HOUR;
+const OPENED_WITHIN = 90 * 1000;
+const CLOCK_SKEW = 5 * 1000;
 export const MATCH_MIN = 6;
 
 export function parseLinks(text) {
@@ -36,20 +38,30 @@ const PUSHED = /(?:\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,}) +([^ \\"]+) +
 const PR_URL = /github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)/;
 const GH_PR = /gh pr (\w[\w-]*) +(\d+)/;
 const TRUNK = /trunk merge +(\d+)/;
+const TIMESTAMP = /^"timestamp":"([^"]+)"$/;
 
 // The same events, read from `grep -oE` matches over a transcript (see TRANSCRIPT_PATTERN in data.js).
-// The transcript doesn't say when or in which repo, so they count as recent and in `repo`.
+// The matches don't say when or in which repo, so they count as recent and in `repo`. Only a PR's
+// link is dated, by the timestamp that ends its transcript line: "seen" is a time it showed.
 export function scanEvents(lines, repo, at) {
   const out = [];
+  let undated = [];
   for (const line of lines) {
-    let match = line.match(PUSH_COMMAND);
+    let match = line.match(TIMESTAMP);
     if (match) {
+      for (const pr of undated) out.push({ at: Date.parse(match[1]), kind: "seen", ...pr });
+      undated = [];
+    } else if ((match = line.match(PUSH_COMMAND))) {
       if (match[1] !== "HEAD") out.push({ at, kind: "push", repo, branch: match[1] });
     }
     else if ((match = line.match(PUSHED))) {
       // `git fetch` prints the same arrow, into a remote-tracking ref.
       if (!match[2].startsWith("origin/")) out.push({ at, kind: "push", repo, branch: match[2] });
-    } else if ((match = line.match(PR_URL))) out.push({ at, kind: "touched", repo: match[1], number: match[2] });
+    } else if ((match = line.match(PR_URL))) {
+      const pr = { repo: match[1], number: match[2] };
+      out.push({ at, kind: "touched", ...pr });
+      undated.push(pr);
+    }
     else if ((match = line.match(GH_PR))) out.push({ at, kind: match[1] === "create" ? "created" : "touched", repo, number: match[2] });
     else if ((match = line.match(TRUNK))) out.push({ at, kind: "queued", repo, number: match[1] });
   }
@@ -60,14 +72,16 @@ export function scanEvents(lines, repo, at) {
 export function workOf(events, now) {
   const prs = {};
   const branches = {};
+  const seen = {};
   const acted = new Set();
   const used = {};
   let current = null;
   for (const event of events) {
     if (now - event.at > EVENTS_FOR) continue;
+    const key = (event.number ? `${event.repo}#${event.number}` : `${event.repo}:${event.branch}`).toLowerCase();
+    if (event.kind === "seen") seen[key] = Math.min(seen[key] ?? Infinity, event.at);
     const weight = EVENT_WEIGHT[event.kind];
     if (!weight) continue;
-    const key = (event.number ? `${event.repo}#${event.number}` : `${event.repo}:${event.branch}`).toLowerCase();
     const capKey = `${event.kind}|${key}`;
     if (KIND_CAP[event.kind] && (used[capKey] ?? 0) + weight > KIND_CAP[event.kind]) continue;
     used[capKey] = (used[capKey] ?? 0) + weight;
@@ -78,7 +92,7 @@ export function workOf(events, now) {
       current = { repo: event.repo, branch: event.branch, path: event.path ?? null, worktree: Boolean(event.worktree), at: event.at };
     }
   }
-  return { prs, branches, acted, current };
+  return { prs, branches, seen, acted, current };
 }
 
 // ---- which agent works on a PR
@@ -87,6 +101,11 @@ const RANK = { working: 3, blocked: 2, done: 1 };
 const NAMED = 1000;
 const OWN_CHECKOUT = 500;
 const CURRENT_BRANCH = 20;
+
+function sawItOpen(pr, seenAt) {
+  const delay = seenAt - new Date(pr.createdAt).getTime();
+  return delay >= -CLOCK_SKEW && delay <= OPENED_WITHIN;
+}
 
 // How sure we are that `agent` works on `pr`: a tab the pull-requests panel named for it; its branch
 // or head commit in a checkout of the agent's own (a git worktree, or the one agent in it); then
@@ -101,10 +120,12 @@ export function agentScore(pr, agent, short, sharing) {
   }
   const work = agent.work;
   // Reading about a PR isn't working on it: it takes a push, opening it, queueing it, or git work on its branch.
+  // A link that first showed as the PR was opened counts as opening it: a script can hide the push and `gh pr create`.
   const prKey = `${pr.repo}#${pr.number}`.toLowerCase();
   const branchKey = `${pr.repo}:${pr.headRef}`.toLowerCase();
-  if (!work || !(work.acted.has(prKey) || work.acted.has(branchKey))) return 0;
-  let score = (work.prs[prKey] ?? 0) + (work.branches[branchKey] ?? 0);
+  const opened = Boolean(work) && sawItOpen(pr, work.seen?.[prKey]);
+  if (!work || !(opened || work.acted.has(prKey) || work.acted.has(branchKey))) return 0;
+  let score = (work.prs[prKey] ?? 0) + (work.branches[branchKey] ?? 0) + (opened ? EVENT_WEIGHT.created : 0);
   if (work.current?.branch === pr.headRef && repoMatches(work.current.repo)) score += CURRENT_BRANCH;
   return score;
 }
@@ -130,7 +151,7 @@ export const matchAgent = (pr, agents, short) => rankAgents(pr, agents, short)[0
 
 // ---- reading a session's events
 
-export const TRANSCRIPT_PATTERN = String.raw`git push( +-[-a-z=]+)* +origin +[A-Za-z0-9._/:-]+|(\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,}) +[^ \"]+ +-> +[^ \"]+|github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+|gh pr [a-z-]+ +[0-9]+|trunk merge +[0-9]+`;
+export const TRANSCRIPT_PATTERN = String.raw`git push( +-[-a-z=]+)* +origin +[A-Za-z0-9._/:-]+|(\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,}) +[^ \"]+ +-> +[^ \"]+|github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+|gh pr [a-z-]+ +[0-9]+|trunk merge +[0-9]+|"timestamp":"[0-9TZ:.-]+"`;
 const SCAN_TAIL = 3000000;
 const SCAN_EVERY = 2 * MIN;
 const SUB_AGENTS_SCAN_MAX = 40000000;
@@ -147,7 +168,7 @@ $oldest_first"
     printf %s "$oldest_first" | while IFS= read -r file; do tail -c "$1" "$file"; done
   }
   tail -c "$1" "$2"
-} | grep -oE "$3"`;
+} | grep -oE "$3" | awk '/^"timestamp":/ { if (linked) print; linked = 0; next } /^github/ { linked = 1 } { print }'`;
 const GREP_NO_MATCH = 1;
 const scans = new Map();
 

@@ -54,7 +54,7 @@ const AVATAR_DIR = "data/space-tree/avatars";
 // Where the space-tree-icon picker unpacks Lucide (its lucide.js; Herdr doesn't import across mods).
 const LUCIDE_DIR = "data/space-tree-icon/lucide-0.460.0";
 const AVATAR_MS = 24 * 3600000;
-const REMOTE_RETRY_MS = 10 * 60000;
+const REMOTE_RECHECK_MS = 10 * 60000;
 const PR_LIST_ROW_PX = 42;
 const PR_LIST_MAX_PX = 400;
 const githubRepo = (url) => url.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/)?.[1] ?? null;
@@ -385,10 +385,10 @@ export default class SpaceTree extends View {
     const checkouts = new Set(Object.entries(this.git).filter(([, g]) => g?.top).map(([key, g]) => `${key.split("\0")[0]}\0${g.top}`));
     for (const checkout of checkouts) {
       const known = this.remotes[checkout];
-      if (known && (known.repo || now - known.at < REMOTE_RETRY_MS)) continue;
+      if (known && now - known.at < REMOTE_RECHECK_MS) continue;
       const [machine, top] = checkout.split("\0");
       const r = await exec("git", ["remote", "get-url", "origin"], { cwd: top, on: machine || undefined }).catch(() => null);
-      this.remotes[checkout] = { repo: r?.code === 0 ? githubRepo(r.stdout.trim()) : null, at: now };
+      this.remotes[checkout] = { repo: r?.code === 0 ? githubRepo(r.stdout.trim()) : known?.repo ?? null, at: now };
     }
     for (const owner of new Set(Object.values(this.remotes).map((r) => r.repo?.split("/")[0]).filter(Boolean))) {
       const seen = this.avatars[owner];
