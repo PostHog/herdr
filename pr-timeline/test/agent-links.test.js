@@ -67,3 +67,23 @@ test("a scan that times out keeps what the last one found", async (t) => {
   }
   assert.deepEqual(seen, [["kept"], ["kept"], ["kept"], []]);
 });
+
+test("a session that printed a PR's link as it was opened is on it, one that printed it later isn't", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "agent-links-"));
+  const opened = Date.now() - 3600000;
+  const line = (text, at) => `${JSON.stringify({ message: { content: text }, timestamp: new Date(at).toISOString() })}\n`;
+  const link = (number) => `https://github.com/a/b/pull/${number}`;
+  const io = { readTextFile: async () => null, exec: async (command, args) => ({ code: 0, stdout: execFileSync(command, args, { encoding: "utf8" }) }), linksDir: folder, repo: "a/b" };
+  const agent = async (address, text) => {
+    const transcript = join(folder, `${address}.jsonl`);
+    writeFileSync(transcript, text);
+    const { events } = await loadEvents({ id: address, transcript }, io);
+    return { address, tab_name: "1", git: null, work: workOf(events, Date.now()) };
+  };
+  const opener = await agent("opener", line("starting", opened - 60000) + line(`${link(1)}\n${link(2)}`, opened + 36000) + line(link(1), opened + 600000));
+  const reader = await agent("reader", line("starting", opened) + line(`${link(1)} ${link(2)} ${link(3)}`, opened + 600000).repeat(5));
+  const prs = [1, 2, 3].map((number) => ({ repo: "a/b", number, headRef: `branch-${number}`, createdAt: new Date(opened).toISOString() }));
+  const found = prsByAgent(prs, [reader, opener], (pr) => `#${pr.number}`);
+  assert.deepEqual([...found].map(([address, list]) => [address, list.map((pr) => pr.number)]), [["opener", [1, 2]]]);
+  rmSync(folder, { recursive: true });
+});
