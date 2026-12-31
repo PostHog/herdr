@@ -42,19 +42,14 @@ const TIMESTAMP = /^"timestamp":"([^"]+)"$/;
 
 // The same events, read from `grep -oE` matches over a transcript (see TRANSCRIPT_PATTERN in data.js).
 // The matches don't say when or in which repo, so they count as recent and in `repo`. Only a PR's
-// link is dated, by the timestamp that ends its transcript line: "seen" is when it first showed.
+// link is dated, by the timestamp that ends its transcript line: "seen" is a time it showed.
 export function scanEvents(lines, repo, at) {
   const out = [];
-  const seen = new Set();
   let undated = [];
   for (const line of lines) {
     let match = line.match(TIMESTAMP);
     if (match) {
-      for (const pr of undated) {
-        const key = `${pr.repo}#${pr.number}`.toLowerCase();
-        if (!seen.has(key)) out.push({ at: Date.parse(match[1]), kind: "seen", ...pr });
-        seen.add(key);
-      }
+      for (const pr of undated) out.push({ at: Date.parse(match[1]), kind: "seen", ...pr });
       undated = [];
     } else if ((match = line.match(PUSH_COMMAND))) {
       if (match[1] !== "HEAD") out.push({ at, kind: "push", repo, branch: match[1] });

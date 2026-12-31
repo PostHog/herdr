@@ -87,3 +87,19 @@ test("a session that printed a PR's link as it was opened is on it, one that pri
   assert.deepEqual([...found].map(([address, list]) => [address, list.map((pr) => pr.number)]), [["opener", [1, 2]]]);
   rmSync(folder, { recursive: true });
 });
+
+test("a sub-agent that prints a PR's link later doesn't hide that its parent opened it", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "agent-links-"));
+  const opened = Date.now() - 3600000;
+  const line = (at) => `${JSON.stringify({ message: { content: "https://github.com/a/b/pull/1" }, timestamp: new Date(at).toISOString() })}\n`;
+  const transcript = join(folder, "session.jsonl");
+  mkdirSync(join(folder, "session", "subagents"), { recursive: true });
+  writeFileSync(transcript, line(opened + 30000));
+  writeFileSync(join(folder, "session", "subagents", "agent-1.jsonl"), line(opened + 600000));
+  const io = { readTextFile: async () => null, exec: async (command, args) => ({ code: 0, stdout: execFileSync(command, args, { encoding: "utf8" }) }), linksDir: folder, repo: "a/b" };
+  const { events } = await loadEvents({ id: "session", transcript }, io);
+  const agent = { address: "t1", tab_name: "1", git: null, work: workOf(events, Date.now()) };
+  const pr = { repo: "a/b", number: 1, headRef: "branch", createdAt: new Date(opened).toISOString() };
+  assert.deepEqual(prsByAgent([pr], [agent], () => "#1").get("t1"), [pr]);
+  rmSync(folder, { recursive: true });
+});
